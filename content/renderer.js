@@ -106,58 +106,29 @@
 
     renderLine(element, text, language) {
       element.textContent = this.core.breakLines(text, language).join("\n");
+      element.hidden = !text;
     }
 
     render(currentTime, snapshot) {
       if (!snapshot?.enabled || !this.ensure()) return;
       const segments = snapshot.segments || [];
-      if (!segments.length) {
-        if (this.lastKey !== "empty") {
-          this.sourceEl.textContent = "";
-          this.translationEl.textContent = "";
-          this.sourceEl.hidden = true;
-          this.translationEl.hidden = true;
-          this.lastKey = "empty";
-        }
-        return;
-      }
-
-      const index = this.core.cueIndexAt(segments, currentTime + 0.08);
-      const cue = index >= 0 ? segments[index] : null;
-      const translation = index >= 0 ? String(snapshot.translations?.[index] || "") : "";
-      const key = `${snapshot.videoId || ""}:${index}:${translation}`;
+      const time = currentTime + 0.08;
+      const sourceIndex = this.core.cueIndexAt(segments, time);
+      const translationIndex = this.core.cueIndexAt(snapshot.translationSegments || [], time);
+      const source = segments[sourceIndex]?.text || "";
+      const translation = snapshot.translations?.[translationIndex] || "";
+      const key = `${snapshot.videoId || ""}:${snapshot.mode}:${sourceIndex}:${translationIndex}:${translation}`;
       if (key === this.lastKey) return;
       this.lastKey = key;
 
-      if (!cue) {
-        this.sourceEl.textContent = "";
-        this.translationEl.textContent = "";
-        this.sourceEl.hidden = true;
-        this.translationEl.hidden = true;
-        return;
-      }
-
-      const sourceLanguage = snapshot.sourceLang || this.core.detectTextLanguage(cue.text);
+      const sourceLanguage = snapshot.sourceLang || this.core.detectTextLanguage(source);
       const targetLanguage = snapshot.actualTarget || (sourceLanguage === "zh" ? "en" : "zh");
-      if (snapshot.mode === "dual") {
-        this.renderLine(this.sourceEl, cue.text, sourceLanguage);
-        this.sourceEl.hidden = false;
-        if (translation) {
-          this.renderLine(this.translationEl, translation, targetLanguage);
-          this.translationEl.dataset.pending = "false";
-          this.translationEl.hidden = false;
-        } else {
-          this.translationEl.textContent = "";
-          this.translationEl.hidden = true;
-        }
-      } else {
-        this.sourceEl.textContent = "";
-        this.sourceEl.hidden = true;
-        // 译文尚未完成时先显示原文，避免播放期间出现空白字幕。
-        this.renderLine(this.translationEl, translation || cue.text, translation ? targetLanguage : sourceLanguage);
-        this.translationEl.dataset.pending = translation ? "false" : "true";
-        this.translationEl.hidden = false;
-      }
+      const dual = snapshot.mode === "dual";
+      // 仅译文模式在译文就绪前继续显示原文。
+      const translatedLine = translation || (dual ? "" : source);
+      this.renderLine(this.sourceEl, dual ? source : "", sourceLanguage);
+      this.renderLine(this.translationEl, translatedLine, translation ? targetLanguage : sourceLanguage);
+      this.translationEl.dataset.pending = String(Boolean(translatedLine && !translation));
     }
 
     start(getSnapshot) {

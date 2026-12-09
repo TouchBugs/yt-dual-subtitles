@@ -27,6 +27,49 @@ test("滚动自动字幕的重复前缀会被移除", () => {
   assert.equal(output.filter(cue => cue.text.includes("a reliable subtitle")).length, 1);
 });
 
+test("译文合并被时间戳切开的短语，原文时间轴保持独立", () => {
+  const source = [
+    { text: "You need to pay", start: 0, end: 1.6 },
+    { text: "attention to this.", start: 1.8, end: 3.6 },
+  ];
+  const original = structuredClone(source);
+  const translations = core.buildTranslationSegments(source, "en");
+  assert.deepEqual(translations, [{ text: "You need to pay attention to this.", start: 0, end: 3.6 }]);
+  assert.deepEqual(source, original);
+  assert.equal(core.cueIndexAt(source, 1.7), -1);
+  assert.equal(core.cueIndexAt(translations, 1.7), 0);
+  assert.notEqual(core.fingerprintSegments(translations), core.fingerprintSegments(source));
+});
+
+test("整句拼接在句末、较长停顿和时长或长度上限处保留边界", () => {
+  const source = [
+    { text: 'He said "hello."', start: 0, end: 1 },
+    { text: "The next fragment", start: 1, end: 2 },
+    { text: "After a pause", start: 2.8, end: 3.9 },
+  ];
+  assert.deepEqual(core.buildTranslationSegments(source, "en"), source);
+  assert.equal(core.fingerprintSegments(core.buildTranslationSegments(source, "en")), core.fingerprintSegments(source));
+
+  const tooLong = [{ text: "word ".repeat(35).trim(), start: 0, end: 2 },
+    { text: "another piece ".repeat(4).trim(), start: 2, end: 3 }];
+  assert.deepEqual(core.buildTranslationSegments(tooLong, "en"), tooLong);
+
+  const tooSlow = [{ text: "The first fragment", start: 0, end: 5 },
+    { text: "continues slowly.", start: 5, end: 9.5 }];
+  assert.deepEqual(core.buildTranslationSegments(tooSlow, "en"), tooSlow);
+});
+
+test("中文拼接保留英文词之间的空格和中文标点", () => {
+  const source = [
+    { text: "我们用了 OpenAI", start: 0, end: 1 },
+    { text: "API 来实现这个功能", start: 1, end: 2 },
+    { text: "。", start: 2, end: 2.3 },
+  ];
+  assert.deepEqual(core.buildTranslationSegments(source, "zh"), [
+    { text: "我们用了 OpenAI API 来实现这个功能。", start: 0, end: 2.3 },
+  ]);
+});
+
 test("中英文断行最多返回两行", () => {
   const english = core.breakLines("This is a deliberately long English subtitle that should break near a natural word boundary instead of splitting a word.", "en");
   const chinese = core.breakLines("这是一条用于测试专业字幕断行效果的较长中文句子，应当优先在自然语义位置换行。", "zh");

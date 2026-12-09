@@ -28,6 +28,7 @@
     sourceLang: "",
     actualTarget: "zh",
     segments: [],
+    translationSegments: [],
     translations: [],
     translatedCount: 0,
     translating: false,
@@ -702,7 +703,7 @@
   }
 
   async function translateIncrementally(job) {
-    const segments = state.segments;
+    const segments = state.translationSegments;
     const sourceLanguage = state.sourceLang;
     const targetLanguage = state.actualTarget;
     const batches = makeBatches(segments);
@@ -710,7 +711,6 @@
     state.translatedCount = 0;
     state.translations = new Array(segments.length).fill("");
     let nextBatch = 0;
-    let failures = 0;
 
     const worker = async () => {
       while (job.isActive()) {
@@ -726,7 +726,6 @@
           });
         } catch (error) {
           if (error.name === "AbortError") return;
-          failures += batch.length;
           state.translatedCount += batch.length;
         }
         if (job.isActive()) {
@@ -766,6 +765,7 @@
     state.sourceLang = "";
     state.actualTarget = "zh";
     state.segments = [];
+    state.translationSegments = [];
     state.translations = [];
     state.translatedCount = 0;
     state.translating = false;
@@ -805,7 +805,6 @@
       state.sourceLang = sourceLanguage;
       state.actualTarget = core.targetLanguageFor(sourceLanguage, state.targetSetting);
       state.segments = normalized;
-      state.translations = new Array(normalized.length).fill("");
       state.source = source.source || "unknown";
       state.sameLanguage = sourceLanguage === state.actualTarget;
       clearSourceRetry({ resetAttempt: true });
@@ -823,7 +822,9 @@
       state.phase = "translate";
       setStatus(`已加载原文字幕 ${normalized.length} 条，正在准备翻译…`, "translate");
 
-      const cached = await loadTranslationCache(videoId, sourceLanguage, state.actualTarget, normalized);
+      // 译文和缓存按合并后的时间段索引，原文继续使用原字幕时间轴。
+      state.translationSegments = core.buildTranslationSegments(normalized, sourceLanguage);
+      const cached = await loadTranslationCache(videoId, sourceLanguage, state.actualTarget, state.translationSegments);
       if (!job.isActive()) return;
       if (cached) {
         state.translations = cached;
@@ -839,7 +840,8 @@
     } catch (error) {
       if (error.name === "AbortError" || !job.isActive()) return;
       state.translating = false;
-      const outcome = core.classifySubtitleOutcome(state.segments, state.translations);
+      const outcomeSegments = state.translationSegments.length ? state.translationSegments : state.segments;
+      const outcome = core.classifySubtitleOutcome(outcomeSegments, state.translations);
       if (outcome.kind !== "load-error") {
         // 字幕源已经可用时，后续翻译或缓存异常不属于“字幕加载失败”。
         state.error = "";
@@ -958,7 +960,7 @@
     if (message?.type === "yt-ds-get-state") {
       sendResponse({
         videoId: state.videoId,
-        total: state.segments.length,
+        total: state.translationSegments.length || state.segments.length,
         done: state.translatedCount,
         translating: state.translating,
         enabled: state.enabled,
@@ -994,6 +996,7 @@
         sourceLang: state.sourceLang,
         targetLang: state.actualTarget,
         segments: state.segments,
+        translationSegments: state.translationSegments,
         translations: state.translations,
       });
     }

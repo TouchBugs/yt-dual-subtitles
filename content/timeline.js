@@ -250,6 +250,36 @@
     return { ok: errors.length === 0 && segments.length > 0, errors };
   }
 
+  function buildTranslationSegments(segments, sourceLanguage) {
+    const chinese = normalizeLanguage(sourceLanguage) === "zh";
+    const maxChars = chinese ? 88 : 200;
+    const maxGap = 0.65;
+    const maxDuration = 9;
+    const sentenceEnd = /[.!?。！？…]["'’”」』）)\]]*$/;
+    const leadingPunctuation = /^[,.;:!?，。！？、；：]/;
+    const out = [];
+
+    for (const cue of segments) {
+      const previous = out.at(-1);
+      if (!previous || sentenceEnd.test(previous.text) || cue.start - previous.end > maxGap
+        || cue.end - previous.start > maxDuration) {
+        out.push({ ...cue });
+        continue;
+      }
+
+      const joinsLatinWords = /[A-Za-z0-9]$/.test(previous.text) && /^[A-Za-z0-9]/.test(cue.text);
+      const separator = leadingPunctuation.test(cue.text) || (chinese && !joinsLatinWords) ? "" : " ";
+      const text = previous.text + separator + cue.text;
+      if (text.length > maxChars) {
+        out.push({ ...cue });
+        continue;
+      }
+      previous.text = text;
+      previous.end = cue.end;
+    }
+    return out;
+  }
+
   function fingerprintSegments(segments) {
     let hash = 2166136261;
     const input = (segments || [])
@@ -301,6 +331,7 @@
   return {
     VERSION,
     breakLines,
+    buildTranslationSegments,
     cleanText,
     classifySubtitleOutcome,
     cueIndexAt,

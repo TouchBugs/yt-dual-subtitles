@@ -183,8 +183,11 @@ async function exportMarkdown() {
     const sourceCode = /^zh/i.test(srcLang) ? "zh" : "en";
     const targetCode = data.targetLang === "en" ? "en" : "zh";
     const sameLanguage = data.sourceLang && data.sourceLang === data.targetLang;
+    const exportSegments = !sameLanguage && fmt !== "source" && data.translationSegments?.length
+      ? data.translationSegments
+      : data.segments;
     const translations = sameLanguage ? data.segments.map(segment => segment.text) : data.translations;
-    const paras = buildParagraphs(data.segments, translations);
+    const paras = buildParagraphs(exportSegments, translations);
 
     const lines = [
       `# ${data.title || "YouTube 视频字幕"}`,
