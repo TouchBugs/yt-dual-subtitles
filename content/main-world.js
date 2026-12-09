@@ -8,6 +8,7 @@
   const INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/player";
   const DEFAULT_WEB_VERSION = "2.20260801.00.00";
   const translators = new Map();
+  const translationRequests = new Map();
   let detectorPromise = null;
 
   const clients = [
@@ -26,8 +27,8 @@
     },
   ];
 
-  function result(id, ok, data, error = "") {
-    window.postMessage({ namespace: "YTDS3", type: "result", id, ok, data, error }, "*");
+  function result(id, ok, data, error = "", errorName = "") {
+    window.postMessage({ namespace: "YTDS3", type: "result", id, ok, data, error, errorName }, "*");
   }
 
   function progress(id, data) {
@@ -164,20 +165,17 @@
   }
 
   async function translatorAvailability(source, target) {
-    if (!("Translator" in window)) return "unavailable";
-    try {
-      return await window.Translator.availability({ sourceLanguage: source, targetLanguage: target });
-    } catch {
-      return "unavailable";
-    }
+    if (typeof window.Translator?.availability !== "function") return "unavailable";
+    return window.Translator.availability({ sourceLanguage: source, targetLanguage: target });
   }
 
-  async function getTranslator(source, target, requestId) {
+  async function prepareTranslator(source, target, requestId, signal) {
     const key = `${source}->${target}`;
     if (!translators.has(key)) {
       translators.set(key, window.Translator.create({
         sourceLanguage: source,
         targetLanguage: target,
+        signal,
         monitor(monitor) {
           monitor.addEventListener("downloadprogress", event => {
             progress(requestId, { loaded: event.loaded, total: event.total });
@@ -185,21 +183,29 @@
         },
       }));
     }
+    const session = translators.get(key);
     try {
-      return await translators.get(key);
+      await session;
     } catch (error) {
-      translators.delete(key);
+      if (translators.get(key) === session) translators.delete(key);
       throw error;
     }
   }
 
-  async function translateTexts(texts, source, target, requestId) {
-    const availability = await translatorAvailability(source, target);
-    if (availability === "unavailable") throw new Error("浏览器本地翻译不支持当前语言对");
-    const translator = await getTranslator(source, target, requestId);
-    const output = [];
-    for (const text of texts || []) output.push(await translator.translate(String(text || "")));
-    return output;
+  async function translateText(text, source, target, signal) {
+    const key = `${source}->${target}`;
+    const session = translators.get(key);
+    if (!session) throw new Error("浏览器本地翻译会话未就绪");
+    const translator = await session;
+    try {
+      return await translator.translate(text, { signal });
+    } catch (error) {
+      if (!signal.aborted && translators.get(key) === session) {
+        translators.delete(key);
+        translator.destroy?.();
+      }
+      throw error;
+    }
   }
 
   async function detectLanguage(text, requestId) {
@@ -236,8 +242,13 @@
 
   window.addEventListener("message", async event => {
     const message = event.data;
-    if (event.source !== window || message?.namespace !== "YTDS3" || message.type !== "request") return;
+    if (event.source !== window || message?.namespace !== "YTDS3") return;
     const { id, action, payload = {} } = message;
+    if (message.type === "cancel") {
+      translationRequests.get(id)?.abort();
+      return;
+    }
+    if (message.type !== "request") return;
     try {
       if (action === "GET_PLAYER") {
         result(id, true, currentPlayerResponse());
@@ -249,20 +260,35 @@
         result(id, true, { status: response.status, text: await response.text() });
       } else if (action === "TRANSLATOR_STATUS") {
         result(id, true, { availability: await translatorAvailability(payload.source, payload.target) });
-      } else if (action === "TRANSLATE") {
-        result(id, true, { texts: await translateTexts(payload.texts, payload.source, payload.target, id) });
+      } else if (action === "PREPARE_TRANSLATOR" || action === "TRANSLATE") {
+        const controller = new AbortController();
+        translationRequests.set(id, controller);
+        try {
+          if (action === "PREPARE_TRANSLATOR") {
+            await prepareTranslator(payload.source, payload.target, id, controller.signal);
+            result(id, true, null);
+          } else {
+            const text = await translateText(payload.text, payload.source, payload.target, controller.signal);
+            result(id, true, { text });
+          }
+        } finally {
+          translationRequests.delete(id);
+        }
       } else if (action === "DETECT") {
         result(id, true, { language: await detectLanguage(payload.text, id) });
       } else {
         throw new Error("未知桥接动作");
       }
     } catch (error) {
-      result(id, false, null, error.message || String(error));
+      result(id, false, null, error?.message || String(error), error?.name);
     }
   });
 
   window.addEventListener("pagehide", () => {
+    for (const controller of translationRequests.values()) controller.abort();
     for (const promise of translators.values()) promise.then(session => session.destroy?.()).catch(() => {});
+    translators.clear();
     detectorPromise?.then(session => session.destroy?.()).catch(() => {});
-  }, { once: true });
+    detectorPromise = null;
+  });
 })();

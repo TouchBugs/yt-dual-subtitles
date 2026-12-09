@@ -34,19 +34,21 @@ function updateStatus() {
       return;
     }
     chrome.tabs.sendMessage(tab.id, { type: "yt-ds-get-state" }).then(res => {
+      const fallback = res?.localFallback ? ` · ${res.localFallback}` : "";
       if (res && res.enabled === false) {
         $("status").textContent = "字幕翻译已停用（打开上方开关开启）";
       } else if (res && res.error) {
         $("status").textContent = "⚠ " + res.error;
       } else if (res && res.phase === "partial" && res.total > 0) {
-        $("status").textContent = `字幕已显示，部分译文暂未完成（${res.done}/${res.total}）`;
+        $("status").textContent = `字幕已显示，部分译文暂未完成（${res.done}/${res.total}${fallback}）`;
       } else if (res && res.total > 0) {
+        const engine = {
+          cache: "本地缓存", local: "浏览器本地", google: "Google 在线", mixed: "本地 + Google",
+        }[res.engine] || (res.translating ? "准备中" : "原文");
         if (res.translating) {
-          const engine = res.engine === "local" ? "浏览器本地" : res.engine === "google" ? "Google 在线" : "准备中";
-          $("status").textContent = `正在一次性翻译全部字幕 ${res.done}/${res.total}（${engine}，首次通常需 1–3 分钟）`;
+          $("status").textContent = `正在一次性翻译全部字幕 ${res.done}/${res.total}（${engine}${fallback}，首次通常需 1–3 分钟）`;
         } else {
-          const engine = res.engine === "cache" ? "本地缓存" : res.engine === "local" ? "浏览器本地" : res.engine === "google" ? "Google 在线" : "原文";
-          $("status").textContent = `✓ 已就绪（${res.total} 条 · ${engine}）`;
+          $("status").textContent = `✓ 已就绪（${res.total} 条 · ${engine}${fallback}）`;
         }
       } else if (res && res.phase === "source") {
         $("status").textContent = "正在一次性提取字幕，首次处理通常需 1–3 分钟…";

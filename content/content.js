@@ -34,6 +34,7 @@
     translating: false,
     phase: "idle",
     engine: "",
+    localFallback: "",
     error: "",
     source: "",
     sameLanguage: false,
@@ -178,7 +179,11 @@
     clearTimeout(pending.timer);
     pending.signal?.removeEventListener("abort", pending.onAbort);
     if (message.ok) pending.resolve(message.data);
-    else pending.reject(new Error(message.error || "页面桥请求失败"));
+    else {
+      const error = new Error(message.error || "页面桥请求失败");
+      if (message.errorName) error.name = message.errorName;
+      pending.reject(error);
+    }
   });
 
   function bridge(action, payload = {}, options = {}) {
@@ -186,17 +191,24 @@
     return new Promise((resolve, reject) => {
       if (signal?.aborted) return reject(abortError());
       const id = `b${++bridgeId}`;
+      const cancelTranslation = () => {
+        if (action === "PREPARE_TRANSLATOR" || action === "TRANSLATE") {
+          window.postMessage({ namespace: "YTDS3", type: "cancel", id }, "*");
+        }
+      };
       const onAbort = () => {
         const pending = bridgePending.get(id);
         if (!pending) return;
         bridgePending.delete(id);
         clearTimeout(pending.timer);
+        cancelTranslation();
         reject(abortError());
       };
       const timer = setTimeout(() => {
         bridgePending.delete(id);
         signal?.removeEventListener("abort", onAbort);
-        reject(new Error(`${action} 超时`));
+        cancelTranslation();
+        reject(new DOMException(`${action} 超时`, "TimeoutError"));
       }, timeoutMs);
       bridgePending.set(id, { resolve, reject, timer, signal, onAbort, onProgress });
       signal?.addEventListener("abort", onAbort, { once: true });
@@ -533,8 +545,6 @@
   }
 
   // ---------- 翻译与缓存 ----------
-  const localPairStatus = new Map();
-
   function cacheKey(videoId, sourceLanguage, targetLanguage) {
     return `ytds:v${CACHE_VERSION}:${videoId}:${sourceLanguage}:${targetLanguage}`;
   }
@@ -605,26 +615,10 @@
     }
   }
 
-  async function localAvailability(sourceLanguage, targetLanguage, signal) {
-    const pair = `${sourceLanguage}->${targetLanguage}`;
-    if (localPairStatus.has(pair)) return localPairStatus.get(pair);
-    try {
-      const result = await bridge("TRANSLATOR_STATUS", {
-        source: sourceLanguage,
-        target: targetLanguage,
-      }, { timeoutMs: 3000, signal });
-      const status = result?.availability || "unavailable";
-      localPairStatus.set(pair, status);
-      return status;
-    } catch {
-      localPairStatus.set(pair, "unavailable");
-      return "unavailable";
-    }
-  }
-
-  async function localTranslate(lines, sourceLanguage, targetLanguage, signal) {
-    return bridge("TRANSLATE", { texts: lines, source: sourceLanguage, target: targetLanguage }, {
-      timeoutMs: 25000,
+  async function prepareLocalTranslator(pair, availability, signal) {
+    setStatus("正在准备浏览器本地翻译…", "translate");
+    await bridge("PREPARE_TRANSLATOR", pair, {
+      timeoutMs: availability === "available" ? 30000 : 120000,
       signal,
       onProgress: progress => {
         if (Number.isFinite(progress?.loaded) && Number.isFinite(progress?.total) && progress.total > 0) {
@@ -665,24 +659,6 @@
     return [];
   }
 
-  async function translateBatch(lines, sourceLanguage, targetLanguage, signal) {
-    const availability = await localAvailability(sourceLanguage, targetLanguage, signal);
-    if (availability !== "unavailable" && availability !== "failed") {
-      try {
-        const output = await localTranslate(lines, sourceLanguage, targetLanguage, signal);
-        if (Array.isArray(output?.texts) && output.texts.length === lines.length) {
-          state.engine = "local";
-          return output.texts;
-        }
-      } catch (error) {
-        if (error.name === "AbortError") throw error;
-        localPairStatus.set(`${sourceLanguage}->${targetLanguage}`, "failed");
-      }
-    }
-    state.engine = "google";
-    return googleTranslate(lines, targetLanguage, signal);
-  }
-
   function makeBatches(segments) {
     const batches = [];
     let current = [];
@@ -706,37 +682,72 @@
     const segments = state.translationSegments;
     const sourceLanguage = state.sourceLang;
     const targetLanguage = state.actualTarget;
+    const pair = { source: sourceLanguage, target: targetLanguage };
     const batches = makeBatches(segments);
     state.translating = true;
     state.translatedCount = 0;
     state.translations = new Array(segments.length).fill("");
-    let nextBatch = 0;
 
-    const worker = async () => {
-      while (job.isActive()) {
-        const batchIndex = nextBatch++;
-        if (batchIndex >= batches.length) return;
-        const batch = batches[batchIndex];
-        try {
-          const output = await translateBatch(batch.map(item => item.text), sourceLanguage, targetLanguage, job.signal);
-          if (!job.isActive()) return;
-          batch.forEach((item, index) => {
-            state.translations[item.index] = String(output[index] || "").trim();
-            state.translatedCount++;
-          });
-        } catch (error) {
-          if (error.name === "AbortError") return;
-          state.translatedCount += batch.length;
-        }
-        if (job.isActive()) {
-          const pct = Math.round(state.translatedCount / segments.length * 100);
-          const engine = state.engine === "local" ? "浏览器本地" : "Google 在线";
-          setStatus(`正在翻译 ${state.translatedCount}/${segments.length}（${pct}% · ${engine}）`, "translate");
-        }
-      }
+    const reportProgress = engine => {
+      const pct = Math.round(state.translatedCount / segments.length * 100);
+      setStatus(`正在翻译 ${state.translatedCount}/${segments.length}（${pct}% · ${engine}）`, "translate");
     };
 
-    await Promise.all(Array.from({ length: Math.min(TRANSLATION_CONCURRENCY, batches.length || 1) }, worker));
+    let stage = "检测本地模型";
+    try {
+      const { availability } = await bridge("TRANSLATOR_STATUS", pair, { timeoutMs: 5000, signal: job.signal });
+      if (!job.isActive()) return;
+      if (availability === "unavailable") throw new DOMException("浏览器本地模型不可用", "NotSupportedError");
+      stage = "初始化本地模型";
+      await prepareLocalTranslator(pair, availability, job.signal);
+      if (!job.isActive()) return;
+      stage = "本地逐句翻译";
+      state.engine = "local";
+      reportProgress("浏览器本地");
+      // 浏览器在同一个会话里顺序翻译。每句单独计时，避免多句共用一个超时。
+      for (const item of batches.flat()) {
+        const { text } = await bridge("TRANSLATE", { ...pair, text: item.text }, {
+          timeoutMs: 25000,
+          signal: job.signal,
+        });
+        if (!job.isActive()) return;
+        const translated = String(text || "").trim();
+        if (!translated) throw new Error("本地翻译返回空文本");
+        state.translations[item.index] = translated;
+        state.translatedCount++;
+        reportProgress("浏览器本地");
+      }
+    } catch (error) {
+      if (!job.isActive()) return;
+      state.localFallback = error.name === "TimeoutError" ? `${stage}超时` : `${stage}失败`;
+      if (error.name !== "Error" && error.name !== "TimeoutError") state.localFallback += `（${error.name}）`;
+      console.warn(`[yt-ds] ${state.localFallback} · ${pair.source} → ${pair.target}`, error);
+      const remaining = batches.map(batch => batch.filter(item => !state.translations[item.index])).filter(batch => batch.length);
+      state.engine = state.translatedCount ? "mixed" : "google";
+      const engine = state.engine === "mixed" ? "本地 + Google" : "Google 在线";
+      reportProgress(engine);
+
+      let nextBatch = 0;
+      const worker = async () => {
+        while (job.isActive()) {
+          const batch = remaining[nextBatch++];
+          if (!batch) return;
+          try {
+            const output = await googleTranslate(batch.map(item => item.text), targetLanguage, job.signal);
+            if (!job.isActive()) return;
+            batch.forEach((item, index) => {
+              state.translations[item.index] = String(output[index] || "").trim();
+            });
+          } catch (error) {
+            if (!job.isActive() || error.name === "AbortError") return;
+          }
+          state.translatedCount += batch.length;
+          reportProgress(engine);
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(TRANSLATION_CONCURRENCY, remaining.length) }, worker));
+    }
     if (!job.isActive()) return;
     state.translating = false;
     const coverage = cacheCoverage(state.translations);
@@ -771,6 +782,7 @@
     state.translating = false;
     state.phase = "source";
     state.engine = "";
+    state.localFallback = "";
     state.error = "";
     state.source = "";
     state.sameLanguage = false;
@@ -970,6 +982,7 @@
         targetLang: state.targetSetting,
         sourceLang: state.sourceLang,
         engine: state.engine,
+        localFallback: state.localFallback,
         source: state.source,
       });
     } else if (message?.type === "yt-ds-set-enabled") {
