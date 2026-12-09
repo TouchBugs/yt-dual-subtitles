@@ -254,15 +254,13 @@
     const chinese = normalizeLanguage(sourceLanguage) === "zh";
     const maxChars = chinese ? 88 : 200;
     const maxGap = 0.65;
-    const maxDuration = 9;
     const sentenceEnd = /[.!?。！？…]["'’”」』）)\]]*$/;
     const leadingPunctuation = /^[,.;:!?，。！？、；：]/;
     const out = [];
 
     for (const cue of segments) {
       const previous = out.at(-1);
-      if (!previous || sentenceEnd.test(previous.text) || cue.start - previous.end > maxGap
-        || cue.end - previous.start > maxDuration) {
+      if (!previous || sentenceEnd.test(previous.text) || cue.start - previous.end > maxGap) {
         out.push({ ...cue });
         continue;
       }

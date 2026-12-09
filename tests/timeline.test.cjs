@@ -41,7 +41,7 @@ test("译文合并被时间戳切开的短语，原文时间轴保持独立", ()
   assert.notEqual(core.fingerprintSegments(translations), core.fingerprintSegments(source));
 });
 
-test("整句拼接在句末、较长停顿和时长或长度上限处保留边界", () => {
+test("整句拼接在句末、较长停顿和长度上限处保留边界", () => {
   const source = [
     { text: 'He said "hello."', start: 0, end: 1 },
     { text: "The next fragment", start: 1, end: 2 },
@@ -53,10 +53,19 @@ test("整句拼接在句末、较长停顿和时长或长度上限处保留边�
   const tooLong = [{ text: "word ".repeat(35).trim(), start: 0, end: 2 },
     { text: "another piece ".repeat(4).trim(), start: 2, end: 3 }];
   assert.deepEqual(core.buildTranslationSegments(tooLong, "en"), tooLong);
+});
 
-  const tooSlow = [{ text: "The first fragment", start: 0, end: 5 },
-    { text: "continues slowly.", start: 5, end: 9.5 }];
-  assert.deepEqual(core.buildTranslationSegments(tooSlow, "en"), tooSlow);
+test("连续的长句保持完整，跨字幕段的短语不会因总时长被拆开", () => {
+  const source = [
+    { text: "After the alarms went quiet and everybody left the building,", start: 27, end: 30.7 },
+    { text: "the dispatcher told the arriving crew to look", start: 30.9, end: 34.5 },
+    { text: "out for falling glass near the front entrance.", start: 34.7, end: 37.2 },
+  ];
+  assert.deepEqual(core.buildTranslationSegments(source, "en"), [{
+    text: source.map(cue => cue.text).join(" "),
+    start: 27,
+    end: 37.2,
+  }]);
 });
 
 test("中文拼接保留英文词之间的空格和中文标点", () => {
