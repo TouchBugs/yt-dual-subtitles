@@ -1,5 +1,7 @@
 # 双语字幕助手 for YouTube 2.3
 
+这是 [lproc2006/yt-dual-subtitles](https://github.com/lproc2006/yt-dual-subtitles) 的 GitHub Fork。TouchBugs 在这条分支上增加了字幕位置、独立字号、双语排列和跨字幕段的整句翻译，并重新设计了扩展弹窗。
+
 在 YouTube 视频页读取视频字幕，优先使用浏览器本地翻译，必要时自动使用 Google 在线翻译；视频没有字幕时，可调用本机 Whisper 语音识别。
 
 > **首次处理请耐心等待 1–3 分钟。** 扩展会一次性提取并翻译整段字幕，处理完成后，同一视频会优先复用本地缓存。视频长度、字幕数量、网络状况和本机性能会影响实际时间。
