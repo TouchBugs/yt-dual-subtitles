@@ -17,6 +17,14 @@
     <section class="panel" aria-labelledby="translation-heading">
       <h2 id="translation-heading">翻译设置</h2>
       <label class="row">
+        <span>推理设备</span>
+        <select id="translation-device">
+          <option value="auto">自动</option>
+          <option value="cpu">CPU</option>
+          <option value="gpu">GPU</option>
+        </select>
+      </label>
+      <label class="row">
         <span>翻译方向</span>
         <select id="direction">
           <option value="auto" selected>自动识别（推荐）</option>

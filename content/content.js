@@ -22,6 +22,9 @@
     enabled: true,
     mode: "dual",
     targetSetting: "auto",
+    translationDevice: "auto",
+    nativeModel: null,
+    actualDevice: "",
     settings: { style: "cinema", fontSize: 100, background: "none" },
     videoId: null,
     title: "",
@@ -448,11 +451,12 @@
     return token;
   }
 
-  async function fetchLocal(url, signal) {
+  async function fetchLocal(url, signal, options = {}) {
     const send = async (force) => {
       const token = await ensureLocalServiceToken(signal, force);
       return fetch(url, {
-        headers: { "X-YTDS-Token": token },
+        ...options,
+        headers: { ...options.headers, "X-YTDS-Token": token },
         signal,
         cache: "no-store",
       });
@@ -546,7 +550,8 @@
 
   // ---------- 翻译与缓存 ----------
   function cacheKey(videoId, sourceLanguage, targetLanguage) {
-    return `ytds:v${CACHE_VERSION}:${videoId}:${sourceLanguage}:${targetLanguage}`;
+    const model = state.nativeModel ? `:${state.nativeModel.modelId}` : "";
+    return `ytds:v${CACHE_VERSION}:${videoId}:${sourceLanguage}:${targetLanguage}${model}`;
   }
 
   function cacheCoverage(translations) {
@@ -565,6 +570,7 @@
         data.translations?.length === segments.length &&
         cacheCoverage(data.translations) >= 0.9
       ) return data.translations;
+      if (state.nativeModel) return null;
 
       // 严格迁移旧缓存；不合格的旧数据保留但不再使用。
       const oldKey = `ytds_tr_${videoId}_${targetLanguage === "zh" ? "zh-CN" : targetLanguage}`;
@@ -627,6 +633,21 @@
         }
       },
     });
+  }
+
+  async function nativeTranslation(pair, text, signal) {
+    const response = await fetchLocal(`${LOCAL_SERVICE}/translate`, signal, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...pair, text, device: state.nativeModel?.device || state.translationDevice }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !["cpu", "gpu"].includes(result?.device)
+      || !/^[a-f0-9]{24}$/.test(result.modelId)
+      || (state.nativeModel && result.modelId !== state.nativeModel.modelId)) {
+      throw new Error(result?.error || "本机翻译服务不可用或模型已切换");
+    }
+    return result;
   }
 
   async function googleRequest(lines, targetLanguage, signal) {
@@ -695,30 +716,47 @@
 
     let stage = "检测本地模型";
     try {
-      const { availability } = await bridge("TRANSLATOR_STATUS", pair, { timeoutMs: 5000, signal: job.signal });
-      if (!job.isActive()) return;
-      if (availability === "unavailable") throw new DOMException("浏览器本地模型不可用", "NotSupportedError");
-      stage = "初始化本地模型";
-      await prepareLocalTranslator(pair, availability, job.signal);
-      if (!job.isActive()) return;
-      stage = "本地逐句翻译";
-      state.engine = "local";
-      reportProgress("浏览器本地");
-      // 浏览器在同一个会话里顺序翻译。每句单独计时，避免多句共用一个超时。
-      for (const item of batches.flat()) {
-        const { text } = await bridge("TRANSLATE", { ...pair, text: item.text }, {
-          timeoutMs: 25000,
-          signal: job.signal,
-        });
+      if (state.nativeModel) {
+        stage = "本机模型翻译";
+        state.engine = "native";
+        for (const item of batches.flat()) {
+          const result = await nativeTranslation(pair, item.text, job.signal);
+          if (!job.isActive()) return;
+          state.actualDevice = result.device;
+          state.translations[item.index] = result.text;
+          state.translatedCount++;
+          reportProgress(`本机模型 · ${result.device.toUpperCase()}`);
+        }
+      } else {
+        const { availability } = await bridge("TRANSLATOR_STATUS", pair, { timeoutMs: 5000, signal: job.signal });
         if (!job.isActive()) return;
-        const translated = String(text || "").trim();
-        if (!translated) throw new Error("本地翻译返回空文本");
-        state.translations[item.index] = translated;
-        state.translatedCount++;
+        if (availability === "unavailable") throw new DOMException("浏览器本地模型不可用", "NotSupportedError");
+        stage = "初始化本地模型";
+        await prepareLocalTranslator(pair, availability, job.signal);
+        if (!job.isActive()) return;
+        stage = "本地逐句翻译";
+        state.engine = "local";
         reportProgress("浏览器本地");
+        // 浏览器在同一个会话里顺序翻译。每句单独计时，避免多句共用一个超时。
+        for (const item of batches.flat()) {
+          const { text } = await bridge("TRANSLATE", { ...pair, text: item.text }, {
+            timeoutMs: 25000,
+            signal: job.signal,
+          });
+          if (!job.isActive()) return;
+          const translated = String(text || "").trim();
+          if (!translated) throw new Error("本地翻译返回空文本");
+          state.translations[item.index] = translated;
+          state.translatedCount++;
+          reportProgress("浏览器本地");
+        }
       }
     } catch (error) {
       if (!job.isActive()) return;
+      if (state.nativeModel) {
+        state.localFallback = error.message;
+        throw error;
+      }
       state.localFallback = error.name === "TimeoutError" ? `${stage}超时` : `${stage}失败`;
       if (error.name !== "Error" && error.name !== "TimeoutError") state.localFallback += `（${error.name}）`;
       console.warn(`[yt-ds] ${state.localFallback} · ${pair.source} → ${pair.target}`, error);
@@ -782,6 +820,8 @@
     state.translating = false;
     state.phase = "source";
     state.engine = "";
+    state.nativeModel = null;
+    state.actualDevice = "";
     state.localFallback = "";
     state.error = "";
     state.source = "";
@@ -836,6 +876,17 @@
 
       // 译文和缓存按合并后的时间段索引，原文继续使用原字幕时间轴。
       state.translationSegments = core.buildTranslationSegments(normalized, sourceLanguage);
+      try {
+        const native = await nativeTranslation({ source: sourceLanguage, target: state.actualTarget }, "", job.signal);
+        if (!job.isActive()) return;
+        state.nativeModel = native;
+      } catch (error) {
+        if (!job.isActive()) return;
+        if (state.translationDevice !== "auto") {
+          state.localFallback = error.message;
+          throw error;
+        }
+      }
       const cached = await loadTranslationCache(videoId, sourceLanguage, state.actualTarget, state.translationSegments);
       if (!job.isActive()) return;
       if (cached) {
@@ -934,10 +985,11 @@
   injectMainWorld();
   renderer.start(snapshot);
 
-  chrome.storage.sync.get(["enabled", "mode", "targetLang", "settings"]).then(preferences => {
+  chrome.storage.sync.get(["enabled", "mode", "targetLang", "translationDevice", "settings"]).then(preferences => {
     state.enabled = preferences.enabled !== false;
     state.mode = preferences.mode === "translated" || preferences.mode === "zh" ? "translated" : "dual";
     state.targetSetting = ["en", "zh-CN"].includes(preferences.targetLang) ? preferences.targetLang : "auto";
+    state.translationDevice = ["cpu", "gpu"].includes(preferences.translationDevice) ? preferences.translationDevice : "auto";
     state.settings = { ...state.settings, ...(preferences.settings || {}) };
     renderer.applySettings(state.settings);
     observedVideoId = getVideoId();
@@ -964,8 +1016,12 @@
     }
     if (changes.targetLang) {
       state.targetSetting = ["en", "zh-CN"].includes(changes.targetLang.newValue) ? changes.targetLang.newValue : "auto";
-      if (state.enabled && getVideoId()) handleNavigation({ force: true });
     }
+    if (changes.translationDevice) {
+      const device = changes.translationDevice.newValue;
+      state.translationDevice = ["cpu", "gpu"].includes(device) ? device : "auto";
+    }
+    if ((changes.targetLang || changes.translationDevice) && state.enabled && getVideoId()) handleNavigation({ force: true });
   });
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -982,6 +1038,7 @@
         targetLang: state.targetSetting,
         sourceLang: state.sourceLang,
         engine: state.engine,
+        actualDevice: state.actualDevice,
         localFallback: state.localFallback,
         source: state.source,
       });

@@ -10,10 +10,11 @@ function updateRangeLabel(input) {
 }
 
 function refresh() {
-  chrome.storage.sync.get(["enabled", "mode", "targetLang", "settings"], prefs => {
+  chrome.storage.sync.get(["enabled", "mode", "targetLang", "translationDevice", "settings"], prefs => {
     $("enabled").checked = prefs.enabled !== false;
     $("mode").value = prefs.mode === "zh" ? "translated" : (prefs.mode || "dual");
     $("direction").value = prefs.targetLang || "auto";
+    $("translation-device").value = prefs.translationDevice || "auto";
     const s = prefs.settings || {};
     $("style").value = s.style || "cinema";
     $("source-fontsize").value = s.sourceFontSize ?? (s.fontSize || 100);
@@ -44,6 +45,7 @@ function updateStatus() {
       } else if (res && res.total > 0) {
         const engine = {
           cache: "本地缓存", local: "浏览器本地", google: "Google 在线", mixed: "本地 + Google",
+          native: `本机模型 · ${res.actualDevice?.toUpperCase() || "准备中"}`,
         }[res.engine] || (res.translating ? "准备中" : "原文");
         if (res.translating) {
           $("status").textContent = `正在一次性翻译全部字幕 ${res.done}/${res.total}（${engine}${fallback}，首次通常需 1–3 分钟）`;
@@ -123,6 +125,12 @@ $("direction").addEventListener("change", e => {
   chrome.storage.sync.set({ targetLang: e.target.value });
   $("status").textContent = "已切换方向，正在重新加载字幕…";
   setTimeout(updateStatus, 3000);
+});
+
+$("translation-device").addEventListener("change", e => {
+  chrome.storage.sync.set({ translationDevice: e.target.value });
+  $("status").textContent = "已切换推理设备，正在重新加载字幕…";
+  setTimeout(updateStatus, 500);
 });
 
 // ---------- 导出 ----------

@@ -6,6 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadOrCreateAccessToken, pairResponseHeaders } from "./local-token.mjs";
+import { createLocalTranslation } from "./local-translation.mjs";
+
+const translateLocally = createLocalTranslation({
+  executable: process.env.YTDS_LLAMA_SERVER,
+  model: process.env.YTDS_TRANSLATION_MODEL,
+});
 
 const SERVICE_VERSION = 3;
 const PORT = 8765;
@@ -465,7 +471,7 @@ function responseHeaders() {
   return {
     "Content-Type": "application/json;charset=utf-8",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "X-YTDS-Token, Content-Type",
     "Cache-Control": "no-store",
   };
@@ -495,6 +501,21 @@ const server = Bun.serve({
       return new Response(JSON.stringify(body), decision);
     }
     if (!authorized(request)) return json({ ok: false, error: "unauthorized" }, 401);
+
+    if (url.pathname === "/translate" && request.method === "POST") {
+      const data = await request.json().catch(() => null);
+      if (!data || !["auto", "cpu", "gpu"].includes(data.device)
+        || !/^[a-z]{2,3}(-[a-zA-Z]{2,8})?$/.test(data.source || "")
+        || !["zh", "en"].includes(data.target)
+        || typeof data.text !== "string" || data.text.length > 2000) {
+        return json({ error: "无效的翻译请求" }, 400);
+      }
+      try {
+        return json(await translateLocally({ ...data, signal: request.signal }));
+      } catch (error) {
+        return json({ error: error.message }, 503);
+      }
+    }
 
     if (url.pathname === "/status") {
       const videoId = String(url.searchParams.get("videoId") || "").trim();
