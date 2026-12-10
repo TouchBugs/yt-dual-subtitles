@@ -278,6 +278,55 @@
     return out;
   }
 
+  const SOUND_MARKERS = /\[\s*(music|laughter|laughing|applause|cheering|crying|singing|screaming|groaning|snorts|gasps|sighs|coughing|clapping)\s*\]/gi;
+  const SOUND_NAMES = {
+    music: "音乐", laughter: "笑声", laughing: "笑声", applause: "掌声", cheering: "欢呼声",
+    crying: "哭声", singing: "歌声", screaming: "尖叫声", groaning: "呻吟声", snorts: "哼声",
+    gasps: "倒吸气声", sighs: "叹气声", coughing: "咳嗽声", clapping: "掌声",
+  };
+  const CONTEXT_CUES = 12;
+  const CONTEXT_CHARS = 480;
+
+  function nearbyDialogue(items, index, direction) {
+    const lines = [];
+    let remaining = CONTEXT_CHARS;
+    for (let step = 1; step <= CONTEXT_CUES && remaining > 0; step++) {
+      const item = items[index + step * direction];
+      if (!item) break;
+      if (!item.text) continue;
+      const size = Math.min(160, remaining);
+      const text = direction < 0 ? item.text.slice(-size) : item.text.slice(0, size);
+      lines.push(text);
+      remaining -= text.length;
+    }
+    return direction < 0 ? lines.reverse() : lines;
+  }
+
+  function prepareTranslationSegments(segments, targetLanguage) {
+    const items = segments.map(segment => {
+      const before = [];
+      const after = [];
+      const text = segment.text.replace(SOUND_MARKERS, (marker, name, offset) => {
+        const markers = cleanText(segment.text.slice(0, offset).replace(/\[[^\]]+\]|>>/g, "")) ? after : before;
+        markers.push(targetLanguage === "zh" ? `[${SOUND_NAMES[name.toLowerCase()]}]` : marker);
+        return " ";
+      });
+      const speech = cleanText(text).replace(/^(?:\s*>>\s*)+$/, "");
+      return { text: speech, before, after };
+    });
+    return items.map((item, index) => ({
+      ...item,
+      context: {
+        previous: nearbyDialogue(items, index, -1),
+        next: nearbyDialogue(items, index, 1),
+      },
+    }));
+  }
+
+  function formatTranslatedSegment(item, translation) {
+    return [...item.before, translation, ...item.after].filter(Boolean).join(" ");
+  }
+
   function fingerprintSegments(segments) {
     let hash = 2166136261;
     const input = (segments || [])
@@ -299,6 +348,90 @@
     const chunks = splitByBudget(value, language, max);
     if (chunks.length <= 2) return chunks;
     return [chunks[0], chunks.slice(1).join(language === "zh" ? "" : " ")];
+  }
+
+  function paginateTranslation(text, cue, sourceSegments, fitsLine) {
+    let remaining = cleanText(text);
+    if (!remaining) return [];
+    if (fitsLine(remaining)) return [{ text: remaining, start: cue.start }];
+    const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    const words = new Intl.Segmenter(undefined, { granularity: "word" });
+    const lines = [];
+    while (remaining) {
+      if (fitsLine(remaining)) {
+        lines.push(remaining);
+        break;
+      }
+      let limit = 0;
+      for (const { segment, index } of graphemes.segment(remaining)) {
+        const end = index + segment.length;
+        if (limit && !fitsLine(remaining.slice(0, end).trimEnd())) break;
+        limit = end;
+      }
+      const prefix = remaining.slice(0, limit);
+      let cut = 0;
+      for (const punctuation of [/[。！？.!?；;]/g, /[，、,:：—]/g]) {
+        for (const match of prefix.matchAll(punctuation)) {
+          const end = match.index + match[0].length;
+          if (end >= limit * 0.5 && !/^[。！？.!?，、,:：；;」』”’）)\]]/.test(remaining.slice(end))) cut = end;
+        }
+        if (cut) break;
+      }
+      if (!cut) {
+        for (const { segment, index } of words.segment(remaining)) {
+          const end = index + segment.length;
+          if (end > limit) break;
+          if (end >= limit * 0.5 && !/^[。！？.!?，、,:：；;」』”’）)\]]/.test(remaining.slice(end))) cut = end;
+        }
+      }
+      cut ||= limit;
+      lines.push(remaining.slice(0, cut).trim());
+      remaining = remaining.slice(cut).trimStart();
+    }
+
+    const pages = [];
+    for (let index = 0; index < lines.length; index += 2) {
+      pages.push({ text: lines.slice(index, index + 2).join("\n") });
+    }
+    if (!pages.length) return pages;
+    pages[0].start = cue.start;
+    if (pages.length === 1) return pages;
+
+    let first = 0;
+    let last = sourceSegments.length;
+    while (first < last) {
+      const middle = (first + last) >> 1;
+      if (sourceSegments[middle].start <= cue.start) first = middle + 1;
+      else last = middle;
+    }
+    const boundaries = [];
+    for (let i = first; i < sourceSegments.length && sourceSegments[i].start < cue.end; i++) {
+      boundaries.push(sourceSegments[i].start);
+    }
+
+    const weights = pages.map(page => Math.max(1, page.text.replace(/\s/g, "").length));
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    const duration = cue.end - cue.start;
+    const minimum = Math.min(0.65, duration / (2 * pages.length));
+    const tolerance = Math.min(0.9, duration / (2 * pages.length));
+    let completed = 0;
+    for (let index = 1; index < pages.length; index++) {
+      completed += weights[index - 1];
+      const earliest = pages[index - 1].start + minimum;
+      const latest = cue.end - (pages.length - index) * minimum;
+      const ideal = Math.min(latest, Math.max(earliest, cue.start + duration * completed / total));
+      let start = ideal;
+      let distance = tolerance;
+      for (const boundary of boundaries) {
+        const offset = Math.abs(boundary - ideal);
+        if (boundary >= earliest && boundary <= latest && offset <= distance) {
+          start = boundary;
+          distance = offset;
+        }
+      }
+      pages[index].start = start;
+    }
+    return pages;
   }
 
   function cueIndexAt(segments, currentTime) {
@@ -329,7 +462,10 @@
   return {
     VERSION,
     breakLines,
+    paginateTranslation,
     buildTranslationSegments,
+    prepareTranslationSegments,
+    formatTranslatedSegment,
     cleanText,
     classifySubtitleOutcome,
     cueIndexAt,

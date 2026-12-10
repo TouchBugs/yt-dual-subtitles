@@ -14,7 +14,15 @@
       this.getSnapshot = null;
       this.rafId = 0;
       this.lastKey = "";
+      this.translationLayout = null;
+      this.overlayWidth = 0;
       this.pendingStatus = "";
+      this.resizeObserver = new ResizeObserver(([entry]) => {
+        if (entry.target !== this.root || entry.contentRect.width === this.overlayWidth) return;
+        this.overlayWidth = entry.contentRect.width;
+        this.translationLayout = null;
+        this.lastKey = "";
+      });
       this.observer = new MutationObserver(() => {
         if (this.root && !this.root.isConnected) this.invalidate();
       });
@@ -25,12 +33,15 @@
     }
 
     invalidate() {
+      this.resizeObserver.disconnect();
       this.root = null;
       this.sourceEl = null;
       this.translationEl = null;
       this.statusEl = null;
       this.host = null;
       this.lastKey = "";
+      this.translationLayout = null;
+      this.overlayWidth = 0;
     }
 
     ensure() {
@@ -64,6 +75,8 @@
       this.translationEl = translationEl;
       this.statusEl = statusEl;
       this.host = host;
+      this.overlayWidth = rootEl.clientWidth;
+      this.resizeObserver.observe(rootEl);
       this.applySettings(this.getSnapshot?.()?.settings);
       if (this.pendingStatus) this.setStatus(this.pendingStatus);
       return true;
@@ -85,6 +98,8 @@
       const bottomOffset = Number(settings.bottomOffset ?? 12);
       const position = Number.isFinite(bottomOffset) ? Math.min(30, Math.max(0, bottomOffset)) : 12;
       this.root.style.setProperty("--subtitle-bottom", `${position}%`);
+      this.translationLayout = null;
+      this.lastKey = "";
     }
 
     setStatus(message) {
@@ -109,26 +124,48 @@
       element.hidden = !text;
     }
 
+    translatedPage(text, cue, segments, time) {
+      let layout = this.translationLayout;
+      if (!layout || layout.text !== text || layout.cue !== cue || layout.segments !== segments) {
+        const style = getComputedStyle(this.translationEl);
+        this.measurement ??= document.createElement("canvas").getContext("2d");
+        this.measurement.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const available = this.overlayWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2;
+        const width = Math.max(1, Math.min(available, parseFloat(style.fontSize) * 24));
+        const pages = this.core.paginateTranslation(text, cue, segments, line => this.measurement.measureText(line).width <= width);
+        layout = this.translationLayout = { text, cue, segments, pages };
+      }
+      let index = layout.pages.length - 1;
+      while (index > 0 && time < layout.pages[index].start) index--;
+      return layout.pages[index]?.text || "";
+    }
+
     render(currentTime, snapshot) {
       if (!snapshot?.enabled || !this.ensure()) return;
       const segments = snapshot.segments || [];
       const time = currentTime + 0.08;
       const sourceIndex = this.core.cueIndexAt(segments, time);
-      const translationIndex = this.core.cueIndexAt(snapshot.translationSegments || [], time);
+      const translationSegments = snapshot.translationSegments || [];
+      const translationIndex = this.core.cueIndexAt(translationSegments, time);
       const source = segments[sourceIndex]?.text || "";
       const translation = snapshot.translations?.[translationIndex] || "";
-      const key = `${snapshot.videoId || ""}:${snapshot.mode}:${sourceIndex}:${translationIndex}:${translation}`;
+      const page = translation ? this.translatedPage(translation, translationSegments[translationIndex], segments, time) : "";
+      const key = JSON.stringify([snapshot.videoId, snapshot.mode, sourceIndex, translationIndex, page]);
       if (key === this.lastKey) return;
       this.lastKey = key;
 
       const sourceLanguage = snapshot.sourceLang || this.core.detectTextLanguage(source);
-      const targetLanguage = snapshot.actualTarget || (sourceLanguage === "zh" ? "en" : "zh");
       const dual = snapshot.mode === "dual";
       // 仅译文模式在译文就绪前继续显示原文。
-      const translatedLine = translation || (dual ? "" : source);
       this.renderLine(this.sourceEl, dual ? source : "", sourceLanguage);
-      this.renderLine(this.translationEl, translatedLine, translation ? targetLanguage : sourceLanguage);
-      this.translationEl.dataset.pending = String(Boolean(translatedLine && !translation));
+      this.translationEl.dataset.paged = String(Boolean(translation));
+      if (translation) {
+        this.translationEl.textContent = page;
+        this.translationEl.hidden = !page;
+      } else {
+        this.renderLine(this.translationEl, dual ? "" : source, sourceLanguage);
+      }
+      this.translationEl.dataset.pending = String(Boolean(!translation && !dual && source));
     }
 
     start(getSnapshot) {

@@ -51,6 +51,10 @@
   word-break: break-word;
 }
 
+#yt-ds-overlay .yt-ds-translation[data-paged="true"] {
+  white-space: pre;
+}
+
 /* 背景样式：translucent=半透明黑底 | solid=实心黑底 | none=无底描边 */
 #yt-ds-overlay[data-style] .yt-ds-source,
 #yt-ds-overlay[data-style] .yt-ds-translation {

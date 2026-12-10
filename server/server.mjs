@@ -507,7 +507,11 @@ const server = Bun.serve({
       if (!data || !["auto", "cpu", "gpu"].includes(data.device)
         || !/^[a-z]{2,3}(-[a-zA-Z]{2,8})?$/.test(data.source || "")
         || !["zh", "en"].includes(data.target)
-        || typeof data.text !== "string" || data.text.length > 2000) {
+        || typeof data.text !== "string" || data.text.length > 2000
+        || (data.context !== undefined && (!data.context
+          || ![data.context.previous, data.context.next].every(lines => Array.isArray(lines)
+            && lines.length <= 12 && lines.every(line => typeof line === "string" && line.length <= 160)
+            && lines.reduce((total, line) => total + line.length, 0) <= 480)))) {
         return json({ error: "无效的翻译请求" }, 400);
       }
       try {

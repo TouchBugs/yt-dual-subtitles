@@ -1,6 +1,6 @@
-# 双语字幕助手 for YouTube 2.3
+# 双语字幕助手 for YouTube 2.4.0
 
-这是 [lproc2006/yt-dual-subtitles](https://github.com/lproc2006/yt-dual-subtitles) 的 GitHub Fork。TouchBugs 在这条分支上增加了字幕位置、独立字号、双语排列和跨字幕段的整句翻译，并重新设计了扩展弹窗。
+这是 [lproc2006/yt-dual-subtitles](https://github.com/lproc2006/yt-dual-subtitles) 的 GitHub Fork。TouchBugs 增加了字幕位置、独立字号、双语排列、跨字幕段的整句翻译和本机模型推理，并重新设计了扩展弹窗。
 
 在 YouTube 视频页读取视频字幕。配置本机模型后，可以用 CPU 或 GPU 翻译。自动模式会依次尝试本机模型、浏览器内置翻译和 Google 在线翻译。视频没有字幕时，可调用本机 Whisper 语音识别。
 
@@ -13,6 +13,8 @@
 - 优先读取作者字幕或 YouTube 自动字幕。
 - 自动判断中英文，也可手动指定英译中或中译英。
 - 支持本机模型推理，可选择自动、CPU 或 GPU，弹窗显示实际使用的设备。
+- 本机模型参考前后字幕翻译当前段，常见音效标记由扩展单独处理。
+- 播放时将较长的译文按标点和词组分屏，每屏最多两行，优先跟随原字幕的切换点。缓存和 Markdown 导出保留完整译文。
 - 视频没有字幕时，连接本机字幕服务下载音频并使用 Whisper 识别。本机服务首次启动时在 `server/.local-token` 生成本机配对口令（该文件不进入版本库）。扩展向本机服务握手取得口令，发布包不含固定共享口令。
 - 支持原文与译文对照、仅译文、字号、背景和显示预设。
 - 支持把当前字幕导出为 Markdown 原文、译文或双语稿。
@@ -34,6 +36,8 @@
 2. 开启“开发者模式”。
 3. 选择“加载已解压的扩展程序”，并选择本项目目录。
 4. 打开带有英文或中文字幕的 YouTube 视频进行验证。
+
+已加载开发版本的用户可在扩展管理页点击「重新加载」，然后刷新 YouTube 页面。若正在使用本机模型，更新后也请重启本机服务，以启用上下文翻译。
 
 ## 发布包
 
@@ -67,7 +71,9 @@ bun server/server.mjs
 
 重新加载扩展并刷新 YouTube 页面，然后在弹窗选择设备。本机服务按需启动推理程序，CPU 模式使用四个线程。CPU 和 GPU 共用同一模型的译文缓存，命中时弹窗显示「本地缓存」。选好设备后点击「重新翻译当前视频」可重新推理，无需清空其他视频的缓存。
 
-在 Windows 上用 RTX 3090（Vulkan）实测 [TED-Ed 的《Why do we hiccup?》](https://www.youtube.com/watch?v=-AdQLkUkui8)。将同一份英文字幕合并成 34 段后，CPU 和 GPU 各重新翻译一次。计时包含模型加载和全部本机翻译请求，字幕下载和浏览器渲染另计。[英文字幕镜像](https://eng.lish.video/watch/TED-Ed/en/-AdQLkUkui8)
+本机模型会参考前后字幕，只翻译当前段，沿用原有的字幕时间轴。常见音效标记（如 `[music]`、`[laughter]`）由扩展单独转换，浏览器内置翻译和 Google 翻译也使用相同的音效处理。
+
+加入上下文翻译前，在 Windows 上用 RTX 3090（Vulkan）实测 [TED-Ed 的《Why do we hiccup?》](https://www.youtube.com/watch?v=-AdQLkUkui8)。将同一份英文字幕合并成 34 段后，CPU 和 GPU 各重新翻译一次。计时包含模型加载和全部本机翻译请求，字幕下载和浏览器渲染另计。[英文字幕镜像](https://eng.lish.video/watch/TED-Ed/en/-AdQLkUkui8)
 
 | 设备 | 模型加载 | 整段翻译 | 总耗时 |
 | --- | ---: | ---: | ---: |

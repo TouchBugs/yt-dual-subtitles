@@ -10,7 +10,7 @@
     return;
   }
 
-  const CACHE_VERSION = 3;
+  const CACHE_VERSION = 4;
   const LOCAL_SERVICE = "http://127.0.0.1:8765";
   const LOCAL_SERVICE_TOKEN_KEY = "ytdsLocalServiceToken";
   const MAX_BATCH_CHARS = 1100;
@@ -611,7 +611,7 @@
     if (total <= limit) return;
     const all = await chrome.storage.local.get(null);
     const entries = Object.entries(all)
-      .filter(([key]) => key.startsWith("ytds:v3:"))
+      .filter(([key]) => /^ytds:v\d+:/.test(key))
       .map(([key, value]) => ({ key, savedAt: Number(value?.savedAt || 0), size: JSON.stringify(value).length }))
       .sort((a, b) => a.savedAt - b.savedAt);
     for (const entry of entries) {
@@ -635,11 +635,11 @@
     });
   }
 
-  async function nativeTranslation(pair, text, signal) {
+  async function nativeTranslation(pair, text, signal, context) {
     const response = await fetchLocal(`${LOCAL_SERVICE}/translate`, signal, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...pair, text, device: state.nativeModel?.device || state.translationDevice }),
+      body: JSON.stringify({ ...pair, text, context, device: state.nativeModel?.device || state.translationDevice }),
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || !["cpu", "gpu"].includes(result?.device)
@@ -680,17 +680,18 @@
     return [];
   }
 
-  function makeBatches(segments) {
+  function makeBatches(items, segments) {
     const batches = [];
     let current = [];
     let length = 0;
-    segments.forEach((cue, index) => {
+    items.forEach((cue, index) => {
+      if (!cue.text) return;
       if (current.length && length + cue.text.length > MAX_BATCH_CHARS) {
         batches.push(current);
         current = [];
         length = 0;
       }
-      current.push({ index, text: cue.text });
+      current.push({ ...cue, index });
       length += cue.text.length;
     });
     if (current.length) batches.push(current);
@@ -704,10 +705,12 @@
     const sourceLanguage = state.sourceLang;
     const targetLanguage = state.actualTarget;
     const pair = { source: sourceLanguage, target: targetLanguage };
-    const batches = makeBatches(segments);
+    const items = core.prepareTranslationSegments(segments, targetLanguage);
+    const batches = makeBatches(items, segments);
     state.translating = true;
-    state.translatedCount = 0;
-    state.translations = new Array(segments.length).fill("");
+    state.translations = items.map(item => item.text ? "" : core.formatTranslatedSegment(item, ""));
+    const markerCount = state.translations.filter(Boolean).length;
+    state.translatedCount = markerCount;
 
     const reportProgress = engine => {
       const pct = Math.round(state.translatedCount / segments.length * 100);
@@ -716,14 +719,16 @@
 
     let stage = "检测本地模型";
     try {
-      if (state.nativeModel) {
+      if (!batches.length) {
+        state.engine = "same-language";
+      } else if (state.nativeModel) {
         stage = "本机模型翻译";
         state.engine = "native";
         for (const item of batches.flat()) {
-          const result = await nativeTranslation(pair, item.text, job.signal);
+          const result = await nativeTranslation(pair, item.text, job.signal, item.context);
           if (!job.isActive()) return;
           state.actualDevice = result.device;
-          state.translations[item.index] = result.text;
+          state.translations[item.index] = core.formatTranslatedSegment(item, result.text);
           state.translatedCount++;
           reportProgress(`本机模型 · ${result.device.toUpperCase()}`);
         }
@@ -746,7 +751,7 @@
           if (!job.isActive()) return;
           const translated = String(text || "").trim();
           if (!translated) throw new Error("本地翻译返回空文本");
-          state.translations[item.index] = translated;
+          state.translations[item.index] = core.formatTranslatedSegment(item, translated);
           state.translatedCount++;
           reportProgress("浏览器本地");
         }
@@ -761,7 +766,7 @@
       if (error.name !== "Error" && error.name !== "TimeoutError") state.localFallback += `（${error.name}）`;
       console.warn(`[yt-ds] ${state.localFallback} · ${pair.source} → ${pair.target}`, error);
       const remaining = batches.map(batch => batch.filter(item => !state.translations[item.index])).filter(batch => batch.length);
-      state.engine = state.translatedCount ? "mixed" : "google";
+      state.engine = state.translatedCount > markerCount ? "mixed" : "google";
       const engine = state.engine === "mixed" ? "本地 + Google" : "Google 在线";
       reportProgress(engine);
 
@@ -774,7 +779,8 @@
             const output = await googleTranslate(batch.map(item => item.text), targetLanguage, job.signal);
             if (!job.isActive()) return;
             batch.forEach((item, index) => {
-              state.translations[item.index] = String(output[index] || "").trim();
+              const translation = String(output[index] || "").trim();
+              if (translation) state.translations[item.index] = core.formatTranslatedSegment(item, translation);
             });
           } catch (error) {
             if (!job.isActive() || error.name === "AbortError") return;

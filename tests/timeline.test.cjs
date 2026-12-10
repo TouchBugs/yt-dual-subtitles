@@ -79,12 +79,58 @@ test("中文拼接保留英文词之间的空格和中文标点", () => {
   ]);
 });
 
+test("翻译使用相邻对白，音效标记保留在原字幕段", () => {
+  const segments = [
+    { start: 0, end: 1, text: "[music] The vote starts now." },
+    { start: 1, end: 2, text: "[laughter]" },
+    { start: 2, end: 3, text: "Raise your hand. [applause]" },
+    { start: 3, end: 4, text: "We need six votes. [ __ ]" },
+  ];
+  const snapshot = structuredClone(segments);
+  const items = core.prepareTranslationSegments(segments, "zh");
+  assert.deepEqual(segments, snapshot);
+  assert.deepEqual(items[2].context, {
+    previous: ["The vote starts now."],
+    next: ["We need six votes. [ __ ]"],
+  });
+  assert.equal(items[2].text, "Raise your hand.");
+  assert.equal(core.formatTranslatedSegment(items[0], "投票开始。"), "[音乐] 投票开始。");
+  assert.equal(core.formatTranslatedSegment(items[1], ""), "[笑声]");
+  assert.equal(core.formatTranslatedSegment(items[2], "请举手。"), "请举手。 [掌声]");
+});
+
 test("中英文断行最多返回两行", () => {
   const english = core.breakLines("This is a deliberately long English subtitle that should break near a natural word boundary instead of splitting a word.", "en");
   const chinese = core.breakLines("这是一条用于测试专业字幕断行效果的较长中文句子，应当优先在自然语义位置换行。", "zh");
   assert.ok(english.length <= 2);
   assert.ok(chinese.length <= 2);
   assert.equal(english.join(" ").includes("split ting"), false);
+});
+
+test("长译文分屏保持内容和时间轴，并优先使用附近的原字幕切换点", () => {
+  const text = "Take a right. Cross the road. Wait at the light. We will meet there.";
+  const cue = { start: 0, end: 6 };
+  const source = [{ start: 0, end: 2.8 }, { start: 2.8, end: 6 }];
+  const pages = core.paginateTranslation(text, cue, source, line => line.length <= 20);
+  assert.deepEqual(pages.map(page => page.start), [0, 2.8]);
+  assert.equal(pages.map(page => page.text).join(" ").replace(/\s+/g, " "), text);
+  for (const page of pages) {
+    const lines = page.text.split("\n");
+    assert.ok(lines.length <= 2 && lines.every(line => line.length <= 20));
+  }
+  assert.deepEqual(cue, { start: 0, end: 6 });
+  assert.equal(source[1].start, 2.8);
+});
+
+test("窄播放器上的译文可依时间分屏，并保留完整的组合字符", () => {
+  const text = "请往前走。然后在路口等我。👩‍👩‍👦";
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const pages = core.paginateTranslation(text, { start: 1, end: 2 }, [], line => [...segmenter.segment(line)].length <= 4);
+  assert.ok(pages.length > 1);
+  assert.equal(pages.map(page => page.text).join("").replace(/\n/g, ""), text);
+  assert.ok(pages.at(-1).text.includes("👩‍👩‍👦"));
+  assert.equal(pages[0].start, 1);
+  assert.ok(pages.every((page, index) => page.start < 2 && (!index || page.start > pages[index - 1].start)));
 });
 
 test("字幕已经可显示时，后续异常不会被归类为加载失败", () => {

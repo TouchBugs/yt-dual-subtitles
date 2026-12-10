@@ -32,7 +32,7 @@ export function createLocalTranslation({ executable, model, spawnProcess = spawn
     const url = `http://127.0.0.1:${await freePort()}`;
     const child = spawnProcess(executable, [
       "-m", model, "--host", "127.0.0.1", "--port", new URL(url).port,
-      "-ngl", device === "gpu" ? "all" : "0", "-t", "4", "-c", "1024", "--parallel", "1",
+      "-ngl", device === "gpu" ? "all" : "0", "-t", "4", "-c", "2048", "--parallel", "1",
       ...(device === "cpu" ? ["--device", "none"] : ["-lv", "4"]),
     ], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     const worker = { child, url, modelId, requested: device, closed: new Promise(resolve => child.once("close", resolve)) };
@@ -68,7 +68,7 @@ export function createLocalTranslation({ executable, model, spawnProcess = spawn
     }
   }
 
-  return function translate({ device, text, target, signal }) {
+  return function translate({ device, text, target, context, signal }) {
     const task = queue.then(async () => {
       signal?.throwIfAborted();
       if (!executable || !model) throw new Error("请配置 YTDS_LLAMA_SERVER 和 YTDS_TRANSLATION_MODEL");
@@ -88,12 +88,17 @@ export function createLocalTranslation({ executable, model, spawnProcess = spawn
       const result = { device: current.device, modelId };
       if (!text) return result;
       const language = target === "zh" ? "Simplified Chinese" : "English";
+      const previous = context?.previous ?? [];
+      const next = context?.next ?? [];
+      const prompt = previous.length || next.length
+        ? `Translate ONLY the current subtitle into ${language}. Use the neighboring subtitles to resolve meaning. Output only the translation of the current subtitle.\n\nPrevious subtitles (context):\n${previous.join("\n")}\n\nNext subtitles (context):\n${next.join("\n")}\n\nCurrent subtitle:\n${text}`
+        : `Translate the following text into ${language}. Output only the translation.\n\n${text}`;
       const response = await fetch(current.url + "/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.any([AbortSignal.timeout(60000), ...(signal ? [signal] : [])]),
         body: JSON.stringify({
-          messages: [{ role: "user", content: `Translate the following text into ${language}. Output only the translation.\n\n${text}` }],
+          messages: [{ role: "user", content: prompt }],
           temperature: 0, max_tokens: 384,
         }),
       });

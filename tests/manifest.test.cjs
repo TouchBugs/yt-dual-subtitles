@@ -7,7 +7,9 @@ test("扩展清单按正确顺序加载 v3 核心", () => {
   const root = path.join(__dirname, "..");
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, "2.3.0");
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
+  const heading = fs.readFileSync(path.join(root, "README.md"), "utf8").split(/\r?\n/, 1)[0];
+  assert.equal(heading.split(" ").at(-1), manifest.version);
   assert.match(manifest.description, /1–3 分钟/);
   assert.deepEqual(manifest.content_scripts[0].js, [
     "content/timeline.js",
