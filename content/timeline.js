@@ -327,6 +327,21 @@
     return [...item.before, translation, ...item.after].filter(Boolean).join(" ");
   }
 
+  function hasExtraSpeakerMarkers(source, translation) {
+    const count = text => (String(text || "").match(/(?:^|[\s。！？.!?\]）)])>+(?=\s|[\p{L}\p{N}])/gu) || []).length;
+    return count(translation) > Math.max(1, count(source));
+  }
+
+  function repairCachedTranslations(segments, translations) {
+    let repaired = translations;
+    translations.forEach((text, index) => {
+      if (!hasExtraSpeakerMarkers(segments[index].text, text)) return;
+      if (repaired === translations) repaired = translations.slice();
+      repaired[index] = "";
+    });
+    return repaired;
+  }
+
   function fingerprintSegments(segments) {
     let hash = 2166136261;
     const input = (segments || [])
@@ -524,6 +539,8 @@
     buildTranslationSegments,
     prepareTranslationSegments,
     formatTranslatedSegment,
+    hasExtraSpeakerMarkers,
+    repairCachedTranslations,
     cleanText,
     classifySubtitleOutcome,
     cueIndexAt,

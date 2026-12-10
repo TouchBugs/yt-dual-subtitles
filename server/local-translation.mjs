@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
+import timeline from "../content/timeline.js";
 
 const GPU_OFFLOAD = /offloaded\s+([1-9]\d*)\/\d+\s+layers to GPU/i;
 
@@ -90,22 +91,29 @@ export function createLocalTranslation({ executable, model, spawnProcess = spawn
       const language = target === "zh" ? "Simplified Chinese" : "English";
       const previous = context?.previous ?? [];
       const next = context?.next ?? [];
-      const prompt = previous.length || next.length
-        ? `Translate ONLY the current subtitle into ${language}. Use the neighboring subtitles to resolve meaning. Output only the translation of the current subtitle.\n\nPrevious subtitles (context):\n${previous.join("\n")}\n\nNext subtitles (context):\n${next.join("\n")}\n\nCurrent subtitle:\n${text}`
-        : `Translate the following text into ${language}. Output only the translation.\n\n${text}`;
-      const response = await fetch(current.url + "/v1/chat/completions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.any([AbortSignal.timeout(60000), ...(signal ? [signal] : [])]),
-        body: JSON.stringify({
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0, max_tokens: 384,
-        }),
-      });
-      if (!response.ok) throw new Error(`本机推理失败（HTTP ${response.status}）`);
-      const choice = (await response.json()).choices?.[0];
-      const translated = choice?.message?.content?.trim();
-      if (!translated || choice.finish_reason === "length") throw new Error("模型没有返回完整译文");
+      const plainPrompt = `Translate the following text into ${language}. Output only the translation. Do not add speaker markers.\n\n${text}`;
+      const contextualPrompt = `Translate ONLY the current subtitle into ${language}. Use the neighboring subtitles to resolve meaning. Output only the translation of the current subtitle.\n\nPrevious subtitles (context):\n${previous.join("\n")}\n\nNext subtitles (context):\n${next.join("\n")}\n\nCurrent subtitle:\n${text}`;
+      const complete = async prompt => {
+        const response = await fetch(current.url + "/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.any([AbortSignal.timeout(60000), ...(signal ? [signal] : [])]),
+          body: JSON.stringify({
+            messages: [{ role: "user", content: prompt }],
+            temperature: 0, max_tokens: 384,
+          }),
+        });
+        if (!response.ok) throw new Error(`本机推理失败（HTTP ${response.status}）`);
+        const choice = (await response.json()).choices?.[0];
+        const translated = choice?.message?.content?.trim();
+        if (!translated || choice.finish_reason === "length") throw new Error("模型没有返回完整译文");
+        return translated;
+      };
+      const hasContext = previous.length || next.length;
+      let translated = await complete(hasContext ? contextualPrompt : plainPrompt);
+      if (hasContext && timeline.hasExtraSpeakerMarkers(text, translated)) {
+        translated = await complete(plainPrompt);
+      }
       return { ...result, text: translated };
     });
     queue = task.catch(() => {});

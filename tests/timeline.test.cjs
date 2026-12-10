@@ -99,6 +99,23 @@ test("翻译使用相邻对白，音效标记保留在原字幕段", () => {
   assert.equal(core.formatTranslatedSegment(items[2], "请举手。"), "请举手。 [掌声]");
 });
 
+test("本机缓存只重翻混入前文对白的译文段", () => {
+  const segments = [
+    { text: ">> A train is coming down the tracks." },
+    { text: ">> Choose the green cuz he's like >> The one that [laughter]" },
+    { text: ">> Wait. >> Stop." },
+  ];
+  const cache = [
+    ">> 有一列火车开过来了。",
+    ">好的。我们还是继续吧。>有一列火车正从轨道上下来。>在我们的新游戏中，选择谁活谁死。>哦。",
+    ">> 等等。>> 停下。",
+  ];
+  const repaired = core.repairCachedTranslations(segments, cache);
+  assert.deepEqual(repaired, [cache[0], "", cache[2]]);
+  assert.match(cache[1], /火车/);
+  assert.strictEqual(core.repairCachedTranslations(segments, repaired), repaired);
+});
+
 test("中英文断行最多返回两行", () => {
   const english = core.breakLines("This is a deliberately long English subtitle that should break near a natural word boundary instead of splitting a word.", "en");
   const chinese = core.breakLines("这是一条用于测试专业字幕断行效果的较长中文句子，应当优先在自然语义位置换行。", "zh");

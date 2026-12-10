@@ -680,12 +680,12 @@
     return [];
   }
 
-  function makeBatches(items, segments) {
+  function makeBatches(items, segments, translations) {
     const batches = [];
     let current = [];
     let length = 0;
     items.forEach((cue, index) => {
-      if (!cue.text) return;
+      if (!cue.text || translations[index]) return;
       if (current.length && length + cue.text.length > MAX_BATCH_CHARS) {
         batches.push(current);
         current = [];
@@ -700,17 +700,17 @@
     return batches.sort((a, b) => Math.abs(a[0].index - activeIndex) - Math.abs(b[0].index - activeIndex));
   }
 
-  async function translateIncrementally(job) {
+  async function translateIncrementally(job, cached = []) {
     const segments = state.translationSegments;
     const sourceLanguage = state.sourceLang;
     const targetLanguage = state.actualTarget;
     const pair = { source: sourceLanguage, target: targetLanguage };
     const items = core.prepareTranslationSegments(segments, targetLanguage);
-    const batches = makeBatches(items, segments);
+    state.translations = items.map((item, index) => cached[index] || (item.text ? "" : core.formatTranslatedSegment(item, "")));
+    const batches = makeBatches(items, segments, state.translations);
     state.translating = true;
-    state.translations = items.map(item => item.text ? "" : core.formatTranslatedSegment(item, ""));
-    const markerCount = state.translations.filter(Boolean).length;
-    state.translatedCount = markerCount;
+    const initialCount = state.translations.filter(Boolean).length;
+    state.translatedCount = initialCount;
 
     const reportProgress = engine => {
       const pct = Math.round(state.translatedCount / segments.length * 100);
@@ -766,7 +766,7 @@
       if (error.name !== "Error" && error.name !== "TimeoutError") state.localFallback += `（${error.name}）`;
       console.warn(`[yt-ds] ${state.localFallback} · ${pair.source} → ${pair.target}`, error);
       const remaining = batches.map(batch => batch.filter(item => !state.translations[item.index])).filter(batch => batch.length);
-      state.engine = state.translatedCount > markerCount ? "mixed" : "google";
+      state.engine = state.translatedCount > initialCount ? "mixed" : "google";
       const engine = state.engine === "mixed" ? "本地 + Google" : "Google 在线";
       reportProgress(engine);
 
@@ -896,6 +896,11 @@
       const cached = await loadTranslationCache(videoId, sourceLanguage, state.actualTarget, state.translationSegments);
       if (!job.isActive()) return;
       if (cached) {
+        const repaired = state.nativeModel ? core.repairCachedTranslations(state.translationSegments, cached) : cached;
+        if (repaired !== cached) {
+          await translateIncrementally(job, repaired);
+          return;
+        }
         state.translations = cached;
         state.translatedCount = cached.length;
         state.translating = false;
