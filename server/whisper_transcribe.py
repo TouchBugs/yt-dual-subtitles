@@ -8,7 +8,7 @@ import sys, json, time, os
 def main():
     audio_path = sys.argv[1]
     lang = sys.argv[2] if len(sys.argv) > 2 else "auto"
-    model_size = sys.argv[3] if len(sys.argv) > 3 else "base"
+    model_size = sys.argv[3] if len(sys.argv) > 3 else os.environ.get("YTDS_WHISPER_MODEL") or "base"
 
     from faster_whisper import WhisperModel
     import opencc

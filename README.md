@@ -1,4 +1,4 @@
-# 双语字幕助手 for YouTube 2.4.0
+# 双语字幕助手 for YouTube 2.5.0
 
 这是 [lproc2006/yt-dual-subtitles](https://github.com/lproc2006/yt-dual-subtitles) 的 GitHub Fork。TouchBugs 增加了字幕位置、独立字号、双语排列、跨字幕段的整句翻译和本机模型推理，并重新设计了扩展弹窗。
 
@@ -7,6 +7,14 @@
 > **首次处理请耐心等待 1–3 分钟。** 扩展会一次性提取并翻译整段字幕，处理完成后，同一视频会优先复用本地缓存。视频长度、字幕数量、网络状况和本机性能会影响实际时间。
 
 本项目不是 YouTube、Google 或 Microsoft 的官方产品，也未获得这些公司的认可或背书。
+
+## 2.5.0 新功能
+
+- **Windows 无字幕视频处理**。找不到可用字幕时，扩展通过本机服务获取音频，用 Whisper 生成带时间戳的原文，再按所选翻译设置生成译文。
+- **快速对白更容易读**。播放时隐藏换人标记，紧邻的短对白可合在两行内，长译文按阅读量分配各屏停留时间。
+- **本机译文缓存修复**。读取旧缓存时，只重翻检测到多余对白的字幕段。新译文出现同类问题时，本机模型会仅使用当前段重试。
+
+完整变更、升级步骤和实测结果见 [更新日志](CHANGELOG.md)。
 
 ## 核心功能
 
@@ -37,7 +45,7 @@
 3. 选择“加载已解压的扩展程序”，并选择本项目目录。
 4. 打开带有英文或中文字幕的 YouTube 视频进行验证。
 
-已加载开发版本的用户可在扩展管理页点击「重新加载」，然后刷新 YouTube 页面。若正在使用本机模型，更新后也请重启本机服务，以启用上下文翻译。
+从 2.4.0 升级时，先更新仓库文件，再在扩展管理页点击「重新加载」，然后刷新 YouTube 页面。使用语音识别或本机模型翻译时，请重启本机服务，使新的程序路径和服务端改动生效。已有译文缓存可继续使用。
 
 ## 发布包
 
@@ -47,7 +55,7 @@
 ./scripts/build-store-package.sh
 ```
 
-脚本会在 `release/` 生成只包含扩展运行文件的 ZIP，并检查发布包中是否混入本地服务源码、Cookie 文件、缓存或测试文件。本机语音识别服务需作为独立配套程序安装。
+脚本会在 `release/` 生成 `bilingual-subtitle-for-youtube-2.5.0.zip`，仅包含扩展运行文件。本机服务、yt-dlp、Python 环境和模型需单独配置。
 
 商店文案、权限说明、审核步骤及素材清单位于 `store/`。公开产品主页、隐私政策和支持页位于 `docs/`，通过 GitHub Pages 发布。
 
@@ -55,7 +63,7 @@
 
 - 产品主页：https://lproc2006.github.io/yt-dual-subtitles/
 - 隐私政策：https://lproc2006.github.io/yt-dual-subtitles/privacy.html
-- 问题反馈：https://github.com/lproc2006/yt-dual-subtitles/issues
+- Fork 功能问题反馈见 [TouchBugs Issues](https://github.com/TouchBugs/yt-dual-subtitles/issues)。
 
 ## 本机模型的推理设备
 
@@ -79,6 +87,27 @@ bun server/server.mjs
 | --- | ---: | ---: | ---: |
 | CPU（4 线程） | 1.45 秒 | 38.69 秒 | 40.14 秒 |
 | RTX 3090（Vulkan） | 1.46 秒 | 4.28 秒 | 5.73 秒 |
+
+## Windows 无字幕视频的语音识别
+
+把 [yt-dlp](https://github.com/yt-dlp/yt-dlp/releases) 和 Python 虚拟环境放在 D 盘。使用下列命令安装语音识别依赖并配置本机服务。faster-whisper 1.2.1 的音频解码依赖 PyAV 18 或更早版本。
+
+```powershell
+$env:YTDS_YT_DLP = 'D:\path\to\yt-dlp.exe'
+$env:YTDS_PYTHON = 'D:\path\to\venv\Scripts\python.exe'
+$env:HF_HOME = 'D:\path\to\whisper-cache'
+$env:TEMP = 'D:\path\to\temp'
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
+& $env:YTDS_PYTHON -m pip install 'faster-whisper==1.2.1' 'av<19' opencc-python-reimplemented
+bun server/server.mjs
+```
+
+首次识别会下载 Whisper base 模型，也可以把 `YTDS_WHISPER_MODEL` 指向已下载的 faster-whisper 模型目录。Windows 服务会先尝试直接读取公开视频，失败后再尝试浏览器会话。如果也使用本机翻译模型，在同一终端保留上节的两个模型环境变量。打开无字幕视频后，扩展会自动请求语音识别，再按当前翻译设置生成译文。
+
+在 Windows 和干净的 Chrome 配置中，使用一条约 3 分 11 秒、无作者字幕和自动字幕的 BBC 视频做了端到端验证。Whisper 识别出 45 段英文字幕，RTX 3090 完成 45 段中文翻译，从打开视频到双语字幕显示约 48 秒。实际耗时取决于视频长度、网络速度和设备性能。 [测试视频](https://www.youtube.com/watch?v=o-ffvMOm2b0)
+
+若视频停在「正在下载音频」，先确认本机服务正在运行、`YTDS_YT_DLP` 指向实际程序，并检查服务日志。若停在「正在进行本地语音识别」，检查 Python 环境是否已安装上面的依赖，以及 Whisper 模型目录能否读取。
 
 ## 测试
 

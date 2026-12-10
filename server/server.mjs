@@ -22,7 +22,7 @@ const LEGACY_CACHE_DIR = path.join(SCRIPT_DIR, "cache");
 const AUDIO_DIR = path.join(os.tmpdir(), "ytds-audio-v3");
 const WHISPER_SCRIPT = path.join(SCRIPT_DIR, "whisper_transcribe.py");
 const USER_HOME = os.homedir();
-const YT_DLP = process.env.YTDS_YT_DLP || path.join(USER_HOME, "bin", "yt-dlp");
+const YT_DLP = process.env.YTDS_YT_DLP || path.join(USER_HOME, "bin", process.platform === "win32" ? "yt-dlp.exe" : "yt-dlp");
 const BUN_BIN = process.execPath;
 const COOKIE_BROWSER_CANDIDATES = (() => {
   const configured = String(process.env.YTDS_COOKIE_BROWSER || "").split(",").map(value => value.trim()).filter(Boolean);
@@ -153,7 +153,7 @@ function setStatus(videoId, stage, message, extra = {}) {
 
 function proxyEnvironment(useProxy = true) {
   const environment = { ...process.env };
-  environment.PATH = [environment.PATH || "", path.dirname(BUN_BIN), path.dirname(YT_DLP)].filter(Boolean).join(":");
+  environment.PATH = [environment.PATH || "", path.dirname(BUN_BIN), path.dirname(YT_DLP)].filter(Boolean).join(path.delimiter);
   if (!useProxy) {
     for (const key of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]) delete environment[key];
   }
@@ -162,11 +162,11 @@ function proxyEnvironment(useProxy = true) {
 
 function spawnCapture(program, args, options = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { env: options.env || process.env });
+    const child = spawn(program, args, { env: options.env || process.env, windowsHide: true });
     let stdout = "";
     let stderr = "";
-    child.stdout?.on("data", chunk => { stdout += chunk; });
-    child.stderr?.on("data", chunk => { stderr += chunk; });
+    child.stdout?.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stderr?.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
     child.once("error", reject);
     child.once("close", code => {
       if (code === 0) resolve({ stdout, stderr });
@@ -189,6 +189,13 @@ async function runYtDlp(args) {
 
 async function runYouTubeYtDlp(args) {
   let lastError;
+  if (process.platform === "win32") {
+    try {
+      return await runYtDlp(args);
+    } catch (error) {
+      lastError = error;
+    }
+  }
   for (const browser of COOKIE_BROWSER_CANDIDATES) {
     try {
       return await runYtDlp([...args, "--cookies-from-browser", browser]);
@@ -390,7 +397,9 @@ async function downloadAudio(videoId) {
 
 async function transcribeAudio(audioPath, requestedLanguage) {
   const language = requestedLanguage === "en" || requestedLanguage === "zh" ? requestedLanguage : "auto";
-  const { stdout, stderr } = await spawnCapture(PYTHON, [WHISPER_SCRIPT, audioPath, language], { env: process.env });
+  const { stdout, stderr } = await spawnCapture(PYTHON, [WHISPER_SCRIPT, audioPath, language], {
+    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONDONTWRITEBYTECODE: "1" },
+  });
   if (stderr.trim()) console.error(`[whisper] ${stderr.trim().split("\n").slice(-3).join(" | ")}`);
   const line = stdout.trim().split("\n").pop();
   try { return JSON.parse(line); } catch { throw new Error("Whisper 输出解析失败"); }

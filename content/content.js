@@ -502,12 +502,16 @@
   }
 
   async function pollLocalStatus(videoId, job, signal) {
+    const startedAt = Date.now();
     while (!signal.aborted && job.isActive()) {
       try {
         const response = await fetchLocal(`${LOCAL_SERVICE}/status?videoId=${videoId}`, signal);
         const data = await response.json();
-        if (data?.message) setStatus(data.message, "source");
-        if (["complete", "error"].includes(data?.stage)) return;
+        const terminal = ["complete", "error"].includes(data?.stage);
+        if (!terminal || !(data.updatedAt < startedAt)) {
+          if (data?.message) setStatus(data.message, "source");
+          if (terminal) return;
+        }
       } catch (error) {
         if (error.name === "AbortError") return;
       }
