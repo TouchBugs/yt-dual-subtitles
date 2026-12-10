@@ -350,10 +350,16 @@
     return [chunks[0], chunks.slice(1).join(language === "zh" ? "" : " ")];
   }
 
-  function paginateTranslation(text, cue, sourceSegments, fitsLine) {
+  function subtitleReadingTime(text) {
+    const han = text.match(/\p{Script=Han}/gu)?.length || 0;
+    const words = text.replace(/\p{Script=Han}/gu, " ").match(/[\p{L}\p{N}]+/gu)?.length || 0;
+    return Math.max(0.9, 0.25 + han / 12 + words / 3.8);
+  }
+
+  function wrapTranslation(text, fitsLine) {
     let remaining = cleanText(text);
     if (!remaining) return [];
-    if (fitsLine(remaining)) return [{ text: remaining, start: cue.start }];
+    if (fitsLine(remaining)) return [remaining];
     const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
     const words = new Intl.Segmenter(undefined, { granularity: "word" });
     const lines = [];
@@ -389,9 +395,35 @@
       remaining = remaining.slice(cut).trimStart();
     }
 
-    const pages = [];
-    for (let index = 0; index < lines.length; index += 2) {
-      pages.push({ text: lines.slice(index, index + 2).join("\n") });
+    return lines;
+  }
+
+  function paginateTranslation(text, cue, sourceSegments, fitsLine) {
+    const turns = text.split(/\s*>>\s*/).map(cleanText).filter(Boolean);
+    const turnLines = turns.map(turn => wrapTranslation(turn, fitsLine));
+    const makePages = lines => {
+      const result = [];
+      for (let index = 0; index < lines.length; index += 2) {
+        result.push({ text: lines.slice(index, index + 2).join("\n") });
+      }
+      return result;
+    };
+    const duration = cue.end - cue.start;
+    let pages = makePages(turnLines.flat());
+    if (pages.length > 1 && pages.reduce((sum, page) => sum + subtitleReadingTime(page.text), 0) > duration) {
+      const compact = [];
+      for (let index = 0; index < turnLines.length; index++) {
+        const current = turnLines[index];
+        const next = turnLines[index + 1];
+        const combined = current.length === 1 && next?.length === 1 ? `${current[0]} — ${next[0]}` : "";
+        if (combined && fitsLine(combined)) {
+          compact.push(combined);
+          index++;
+        } else {
+          compact.push(...current);
+        }
+      }
+      if (Math.ceil(compact.length / 2) < pages.length) pages = makePages(compact);
     }
     if (!pages.length) return pages;
     pages[0].start = cue.start;
@@ -409,16 +441,16 @@
       boundaries.push(sourceSegments[i].start);
     }
 
-    const weights = pages.map(page => Math.max(1, page.text.replace(/\s/g, "").length));
+    const weights = pages.map(page => subtitleReadingTime(page.text));
     const total = weights.reduce((sum, weight) => sum + weight, 0);
-    const duration = cue.end - cue.start;
-    const minimum = Math.min(0.65, duration / (2 * pages.length));
+    // 有足够时长才吸附到原字幕切换点。对白密集时按阅读量分配可用时间。
+    const scale = Math.min(1, duration / total);
     const tolerance = Math.min(0.9, duration / (2 * pages.length));
     let completed = 0;
     for (let index = 1; index < pages.length; index++) {
       completed += weights[index - 1];
-      const earliest = pages[index - 1].start + minimum;
-      const latest = cue.end - (pages.length - index) * minimum;
+      const earliest = pages[index - 1].start + weights[index - 1] * scale;
+      const latest = cue.end - (total - completed) * scale;
       const ideal = Math.min(latest, Math.max(earliest, cue.start + duration * completed / total));
       let start = ideal;
       let distance = tolerance;
@@ -434,7 +466,30 @@
     return pages;
   }
 
-  function cueIndexAt(segments, currentTime) {
+  function translationDisplayGroup(segments, translations, index, fitsLine) {
+    const shortPair = left => {
+      const first = segments[left];
+      const second = segments[left + 1];
+      return first && second
+        && first.end - first.start <= 1.35 && second.end - second.start <= 1.35
+        && second.start - first.end <= 0.25;
+    };
+    const singleLine = position => {
+      const text = cleanText(translations[position]).replace(/^\s*>>\s*/, "");
+      return text && !text.includes(">>") && fitsLine(text) ? text : "";
+    };
+    let start = index;
+    while (shortPair(start - 1)) start--;
+    const position = index - (index - start) % 2;
+    const first = singleLine(position);
+    const second = shortPair(position) ? singleLine(position + 1) : "";
+    if (first && second) {
+      return { cue: { start: segments[position].start, end: segments[position + 1].end }, text: `${first} >> ${second}` };
+    }
+    return { cue: segments[index], text: translations[index] };
+  }
+
+  function cueIndexAt(segments, currentTime, maxGap = 0) {
     let low = 0;
     let high = segments.length - 1;
     while (low <= high) {
@@ -444,6 +499,8 @@
       else if (currentTime > cue.end) low = middle + 1;
       else return middle;
     }
+    if (maxGap > 0 && high >= 0 && low < segments.length
+      && segments[low].start - segments[high].end <= maxGap) return high;
     return -1;
   }
 
@@ -463,6 +520,7 @@
     VERSION,
     breakLines,
     paginateTranslation,
+    translationDisplayGroup,
     buildTranslationSegments,
     prepareTranslationSegments,
     formatTranslatedSegment,

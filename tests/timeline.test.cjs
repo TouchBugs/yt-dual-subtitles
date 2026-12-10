@@ -133,6 +133,28 @@ test("窄播放器上的译文可依时间分屏，并保留完整的组合字�
   assert.ok(pages.every((page, index) => page.start < 2 && (!index || page.start > pages[index - 1].start)));
 });
 
+test("紧挨的短对白在播放层合屏，跳到第二句时保持同一屏", () => {
+  const cues = [{ start: 0, end: 0.5 }, { start: 0.6, end: 1.4 }, { start: 1.45, end: 2.1 }];
+  const translations = [">> 是吗？", ">> 没错。", ">> 继续。"];
+  const fits = text => text.length <= 18;
+  const first = core.translationDisplayGroup(cues, translations, 0, fits);
+  assert.deepEqual(core.translationDisplayGroup(cues, translations, 1, fits), first);
+  assert.equal(core.cueIndexAt(cues, 0.55, 0.25), 0);
+  assert.equal(core.cueIndexAt(cues, 0.55), -1);
+  assert.deepEqual(core.paginateTranslation(first.text, first.cue, cues, fits), [{ start: 0, text: "是吗？\n没错。" }]);
+  assert.deepEqual(translations, [">> 是吗？", ">> 没错。", ">> 继续。"]);
+});
+
+test("快速接话合到两行内，较长的屏幕分到更多阅读时间", () => {
+  const fast = core.paginateTranslation(">> 好。 >> 不。 >> 对。 >> 等等。", { start: 0, end: 1 }, [], text => text.length < 16);
+  assert.equal(fast.length, 1);
+  assert.equal(fast[0].text, "好。 — 不。\n对。 — 等等。");
+  const pages = core.paginateTranslation(">> 好。 >> 对。 >> 这一句话要明显比前两句更长。", { start: 0, end: 3 }, [{ start: 2.5 }], text => text.length <= 20);
+  assert.equal(pages.length, 2);
+  assert.ok(pages[1].start >= 0.9);
+  assert.ok(3 - pages[1].start > pages[1].start);
+});
+
 test("字幕已经可显示时，后续异常不会被归类为加载失败", () => {
   const segments = [
     { text: "first", start: 0, end: 1 },

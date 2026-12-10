@@ -120,21 +120,28 @@
     }
 
     renderLine(element, text, language) {
-      element.textContent = this.core.breakLines(text, language).join("\n");
-      element.hidden = !text;
+      element.textContent = this.core.breakLines(text.replace(/\s*>>\s*/g, " "), language).join("\n");
+      element.hidden = !element.textContent;
     }
 
-    translatedPage(text, cue, segments, time) {
+    translatedPage(snapshot, translationIndex, segments, time) {
+      const cues = snapshot.translationSegments;
+      const translations = snapshot.translations;
+      const nearby = translations.slice(Math.max(0, translationIndex - 1), translationIndex + 2);
+      const key = JSON.stringify([translationIndex, nearby]);
       let layout = this.translationLayout;
-      if (!layout || layout.text !== text || layout.cue !== cue || layout.segments !== segments) {
+      if (!layout || layout.key !== key || layout.cues !== cues || layout.segments !== segments) {
         const style = getComputedStyle(this.translationEl);
         this.measurement ??= document.createElement("canvas").getContext("2d");
         this.measurement.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
         const available = this.overlayWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2;
         const width = Math.max(1, Math.min(available, parseFloat(style.fontSize) * 24));
-        const pages = this.core.paginateTranslation(text, cue, segments, line => this.measurement.measureText(line).width <= width);
-        layout = this.translationLayout = { text, cue, segments, pages };
+        const fitsLine = line => this.measurement.measureText(line).width <= width;
+        const group = this.core.translationDisplayGroup(cues, translations, translationIndex, fitsLine);
+        const pages = this.core.paginateTranslation(group.text, group.cue, segments, fitsLine);
+        layout = this.translationLayout = { key, cues, segments, pages, end: group.cue.end };
       }
+      if (time > layout.end) return "";
       let index = layout.pages.length - 1;
       while (index > 0 && time < layout.pages[index].start) index--;
       return layout.pages[index]?.text || "";
@@ -146,10 +153,10 @@
       const time = currentTime + 0.08;
       const sourceIndex = this.core.cueIndexAt(segments, time);
       const translationSegments = snapshot.translationSegments || [];
-      const translationIndex = this.core.cueIndexAt(translationSegments, time);
+      const translationIndex = this.core.cueIndexAt(translationSegments, time, 0.25);
       const source = segments[sourceIndex]?.text || "";
       const translation = snapshot.translations?.[translationIndex] || "";
-      const page = translation ? this.translatedPage(translation, translationSegments[translationIndex], segments, time) : "";
+      const page = translation ? this.translatedPage(snapshot, translationIndex, segments, time) : "";
       const key = JSON.stringify([snapshot.videoId, snapshot.mode, sourceIndex, translationIndex, page]);
       if (key === this.lastKey) return;
       this.lastKey = key;
