@@ -353,7 +353,7 @@ function collectTracks(info) {
   }
   for (const [language, formats] of Object.entries(info.automatic_captions || {})) {
     const url = formatUrl(formats);
-    if (url) tracks.push({ language, normalized: normalizeLanguage(language), kind: "auto", original: isOriginalAutomatic(formats), url });
+    if (url && isOriginalAutomatic(formats)) tracks.push({ language, normalized: normalizeLanguage(language), kind: "auto", original: true, url });
   }
   return tracks;
 }
@@ -371,7 +371,7 @@ function chooseTrack(info, requestedLanguage) {
       || null;
   };
   if (requested !== "auto") return bestForLanguage(requested);
-  if (metadataLanguage) {
+  if (["en", "zh"].includes(metadataLanguage)) {
     const metadataTrack = bestForLanguage(metadataLanguage);
     if (metadataTrack) return metadataTrack;
   }

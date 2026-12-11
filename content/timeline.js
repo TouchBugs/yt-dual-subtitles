@@ -33,7 +33,7 @@
   }
 
   function selectCaptionTrack(tracks, targetSetting = "auto") {
-    const available = (Array.isArray(tracks) ? tracks : []).filter(track => track?.baseUrl);
+    const available = (Array.isArray(tracks) ? tracks : []).filter(track => track?.baseUrl && !/[?&]tlang=/.test(track.baseUrl));
     if (!available.length) return null;
     const languageOf = track => normalizeLanguage(track?.languageCode || "");
     const manual = track => track.kind !== "asr";
@@ -332,10 +332,15 @@
     return count(translation) > Math.max(1, count(source));
   }
 
+  function hasTranslationInstructions(source, translation) {
+    const instructions = /(?:previous subtitles\s*\(context\)|next subtitles\s*\(context\)|current\s*subtitle\s*[:：]|(?:目前)?没有(?:前序|前置|前文)(?:或|和|及)(?:后续|后文)\s*(?:subtitles?|字幕)|仅有一行当前\s*(?:subtitle|字幕))/i;
+    return instructions.test(translation) && !instructions.test(source);
+  }
+
   function repairCachedTranslations(segments, translations) {
     let repaired = translations;
     translations.forEach((text, index) => {
-      if (!hasExtraSpeakerMarkers(segments[index].text, text)) return;
+      if (!hasExtraSpeakerMarkers(segments[index].text, text) && !hasTranslationInstructions(segments[index].text, text)) return;
       if (repaired === translations) repaired = translations.slice();
       repaired[index] = "";
     });
@@ -540,6 +545,7 @@
     prepareTranslationSegments,
     formatTranslatedSegment,
     hasExtraSpeakerMarkers,
+    hasTranslationInstructions,
     repairCachedTranslations,
     cleanText,
     classifySubtitleOutcome,

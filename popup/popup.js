@@ -169,7 +169,7 @@ function buildParagraphs(segments, translations) {
 function joinParagraph(items, field, language) {
   const value = items.map(item => item[field] || "").filter(Boolean).join(" ");
   return language === "zh"
-    ? value.replace(/\s+/g, "").replace(/([，。！？；：])(?=[A-Za-z0-9])/g, "$1 ")
+    ? value.replace(/\s+/g, " ").replace(/(?<=[\p{Script=Han}，。！？；：]) (?=[\p{Script=Han}，。！？；：])/gu, "").trim()
     : value.replace(/\s+/g, " ").replace(/\s+([,.;:!?])/g, "$1").trim();
 }
 

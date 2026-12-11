@@ -111,9 +111,10 @@ export function createLocalTranslation({ executable, model, spawnProcess = spawn
       };
       const hasContext = previous.length || next.length;
       let translated = await complete(hasContext ? contextualPrompt : plainPrompt);
-      if (hasContext && timeline.hasExtraSpeakerMarkers(text, translated)) {
+      if (hasContext && (timeline.hasExtraSpeakerMarkers(text, translated) || timeline.hasTranslationInstructions(text, translated))) {
         translated = await complete(plainPrompt);
       }
+      if (timeline.hasTranslationInstructions(text, translated)) throw new Error("模型返回了翻译说明，请重试当前视频");
       return { ...result, text: translated };
     });
     queue = task.catch(() => {});
