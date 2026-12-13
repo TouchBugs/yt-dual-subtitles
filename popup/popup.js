@@ -2,6 +2,18 @@
 const $ = id => document.getElementById(id);
 let previewTab;
 
+function applyPopupTheme(theme) {
+  const select = $("popup-theme");
+  select.value = theme;
+  if (select.selectedIndex < 0) select.selectedIndex = 0;
+  document.documentElement.dataset.popupTheme = select.value;
+}
+
+$("popup-theme").addEventListener("change", event => {
+  applyPopupTheme(event.target.value);
+  chrome.storage.sync.set({ popupTheme: event.target.value });
+});
+
 function updateRangeLabel(input) {
   const percent = `${input.value}%`;
   const label = input.id === "position" ? `距底部 ${percent}` : percent;
@@ -10,7 +22,8 @@ function updateRangeLabel(input) {
 }
 
 function refresh() {
-  chrome.storage.sync.get(["enabled", "mode", "targetLang", "translationDevice", "settings"], prefs => {
+  chrome.storage.sync.get(["enabled", "mode", "targetLang", "translationDevice", "settings", "popupTheme"], prefs => {
+    applyPopupTheme(prefs.popupTheme);
     $("enabled").checked = prefs.enabled !== false;
     $("mode").value = prefs.mode === "zh" ? "translated" : (prefs.mode || "dual");
     $("direction").value = prefs.targetLang || "auto";

@@ -7,12 +7,63 @@ html {
   --muted: #a8c0bc;
   --accent: #a8e5c5;
   --accent-ink: #11291f;
+  --accent-hover: #c5efd6;
   width: 332px;
   min-width: 332px;
   max-width: 332px;
   overflow-x: hidden;
   color-scheme: dark;
   background: var(--surface);
+}
+
+html[data-popup-theme="paper"] {
+  color-scheme: light;
+  --surface: #eef2f6;
+  --panel: #ffffff;
+  --control: #f4f6fa;
+  --border: #a3b1c4;
+  --text: #17263a;
+  --muted: #46576e;
+  --accent: #244fa2;
+  --accent-ink: #ffffff;
+  --accent-hover: #183c84;
+}
+
+html[data-popup-theme="navy"] {
+  --surface: #101625;
+  --panel: #18243b;
+  --control: #111c30;
+  --border: #485f84;
+  --text: #eef5ff;
+  --muted: #b3c5df;
+  --accent: #9fc8ff;
+  --accent-ink: #13233f;
+  --accent-hover: #c1dcff;
+}
+
+html[data-popup-theme="lavender"] {
+  --surface: #21182d;
+  --panel: #30223f;
+  --control: #251b34;
+  --border: #69527f;
+  --text: #fbf2ff;
+  --muted: #d0bcdc;
+  --accent: #e2baff;
+  --accent-ink: #301b43;
+  --accent-hover: #efd6ff;
+}
+
+html[data-popup-theme="sand"] {
+  color-scheme: light;
+  --surface: #f2e9d8;
+  --panel: #fff8ec;
+  --control: #fbefdc;
+  --border: #ba9b76;
+  --text: #3f2b1e;
+  --muted: #6a4b35;
+  --accent: #824522;
+  --accent-ink: #fff7e9;
+  --accent-hover: #623217;
 }
 
 *, *::before, *::after {
@@ -230,7 +281,7 @@ button:hover, select:hover {
 }
 
 .primary:hover {
-  background: #c5efd6;
+  background: var(--accent-hover);
 }
 
 .secondary-actions {
