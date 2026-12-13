@@ -91,8 +91,10 @@ export function createLocalTranslation({ executable, model, spawnProcess = spawn
       const language = target === "zh" ? "Simplified Chinese" : "English";
       const previous = context?.previous ?? [];
       const next = context?.next ?? [];
-      const plainPrompt = `Translate the following text into ${language}. Output only the translation. Do not add speaker markers.\n\n${text}`;
-      const contextualPrompt = `Translate ONLY the current subtitle into ${language}. Use the neighboring subtitles to resolve meaning. Output only the translation of the current subtitle.\n\nPrevious subtitles (context):\n${previous.join("\n")}\n\nNext subtitles (context):\n${next.join("\n")}\n\nCurrent subtitle:\n${text}`;
+      const outputRules = `Translate [Source Text] faithfully and completely into ${language}. Return only its translation, with no introduction, labels, explanations, notes, or Markdown. Do not add speaker markers.`;
+      const plainPrompt = `${outputRules}\n\n[Source Text]\n${text}`;
+      const reference = [...previous, ...next].join("\n");
+      const contextualPrompt = `[Background Information]\n${reference}\n\n${outputRules} Use the background only to understand the source.\n\n[Source Text]\n${text}`;
       const complete = async prompt => {
         const response = await fetch(current.url + "/v1/chat/completions", {
           method: "POST",

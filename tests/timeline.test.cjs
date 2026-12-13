@@ -116,6 +116,23 @@ test("本机缓存只重翻混入前文对白的译文段", () => {
   assert.strictEqual(core.repairCachedTranslations(segments, repaired), repaired);
 });
 
+test("识别混入正文的翻译说明并仅修复命中的缓存段", () => {
+  const segments = [
+    { text: "Okay, that's disturbing." },
+    { text: "We invited people to the presentation." },
+    { text: "Here is the translation: welcome." },
+  ];
+  const cached = [
+    "这太过分了。好的，这是简化后的中文翻译：这让人不安。",
+    "我们邀请了一些人来听演示。",
+    "以下是译文：欢迎。",
+  ];
+  assert.deepEqual(core.repairCachedTranslations(segments, cached), ["", cached[1], cached[2]]);
+  assert.equal(core.hasTranslationInstructions("大家好。", "Here is the English translation: Hello."), true);
+  assert.equal(core.hasTranslationInstructions("Hello.", "[Source Text] 你好。"), true);
+  assert.equal(core.hasTranslationInstructions("We need a Chinese translation.", "我们需要中文翻译。"), false);
+});
+
 test("中英文断行最多返回两行", () => {
   const english = core.breakLines("This is a deliberately long English subtitle that should break near a natural word boundary instead of splitting a word.", "en");
   const chinese = core.breakLines("这是一条用于测试专业字幕断行效果的较长中文句子，应当优先在自然语义位置换行。", "zh");

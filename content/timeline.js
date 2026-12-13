@@ -333,8 +333,12 @@
   }
 
   function hasTranslationInstructions(source, translation) {
-    const instructions = /(?:previous subtitles\s*\(context\)|next subtitles\s*\(context\)|current\s*subtitle\s*[:：]|(?:目前)?没有(?:前序|前置|前文)(?:或|和|及)(?:后续|后文)\s*(?:subtitles?|字幕)|仅有一行当前\s*(?:subtitle|字幕))/i;
-    return instructions.test(translation) && !instructions.test(source);
+    const instructions = [
+      /(?:previous subtitles\s*\(context\)|next subtitles\s*\(context\)|current\s*subtitle\s*[:：]|(?:目前)?没有(?:前序|前置|前文)(?:或|和|及)(?:后续|后文)\s*(?:subtitles?|字幕)|仅有一行当前\s*(?:subtitle|字幕))/i,
+      /\[(?:background information|source text)\]|〖(?:背景信息|待翻译文本)〗/i,
+      /(?:(?:这是|以下是|下面是)\s*(?:(?:简化后的|简化版的?|简体中文的?|中文的?|英文的?|英语的?)\s*)*(?:译文|翻译(?:结果)?)|(?:here(?:'s| is)|below is)\s+(?:the\s+)?(?:(?:simplified|chinese|english)\s+)*translation)\s*[:：]/i,
+    ];
+    return instructions.some(pattern => pattern.test(translation) && !pattern.test(source));
   }
 
   function repairCachedTranslations(segments, translations) {
